@@ -1,0 +1,202 @@
+config:
+  batch_size: 1
+  buffer_size: !!python/object/apply:jax._src.array._reconstruct_array
+  - &id001 !!python/name:numpy.core.multiarray._reconstruct
+  - !!python/tuple
+    - &id002 !!python/name:numpy.ndarray
+    - !!python/tuple
+      - 0
+    - !!binary |
+      Yg==
+  - !!python/tuple
+    - 1
+    - !!python/tuple []
+    - &id003 !!python/object/apply:numpy.dtype
+      args:
+      - i4
+      - false
+      - true
+      state: !!python/tuple
+      - 3
+      - <
+      - null
+      - null
+      - null
+      - -1
+      - -1
+      - 0
+    - false
+    - !!binary |
+      AHcBAA==
+  - named_shape: &id004 {}
+    weak_type: false
+  buffer_size_seconds: 2
+  control_buffer_size: !!python/object/apply:jax._src.array._reconstruct_array
+  - *id001
+  - !!python/tuple
+    - *id002
+    - !!python/tuple
+      - 0
+    - !!binary |
+      Yg==
+  - !!python/tuple
+    - 1
+    - !!python/tuple []
+    - *id003
+    - false
+    - !!binary |
+      wAMAAA==
+  - named_shape: *id004
+    weak_type: false
+  control_rate: 480
+  eps: 1.0e-06
+  sample_rate: 48000
+params:
+  modules_adsr_1:
+    alpha:
+    - 0.7705879807472229
+    attack:
+    - 0.7986160516738892
+    decay:
+    - 0.7612394690513611
+    release:
+    - 0.5826361775398254
+    sustain:
+    - 0.36361807584762573
+  modules_adsr_2:
+    alpha:
+    - 0.20138560235500336
+    attack:
+    - 0.8910525441169739
+    decay:
+    - 0.3566499352455139
+    release:
+    - 0.6159714460372925
+    sustain:
+    - 0.5960642099380493
+  modules_keyboard:
+    duration:
+    - 0.06333739310503006
+    midi_f0:
+    - 0.5919623374938965
+  modules_lfo_1:
+    frequency:
+    - 0.5029762387275696
+    initial_phase:
+    - 0.969990611076355
+    mod_depth:
+    - 0.49948692321777344
+    rsaw:
+    - 0.31454020738601685
+    saw:
+    - 0.16529670357704163
+    sin:
+    - 0.31093522906303406
+    sqr:
+    - 0.494512140750885
+    tri:
+    - 0.7425844669342041
+  modules_lfo_1_amp_adsr:
+    alpha:
+    - 0.7065912485122681
+    attack:
+    - 0.4893836975097656
+    decay:
+    - 0.8249632120132446
+    release:
+    - 0.25858038663864136
+    sustain:
+    - 0.48732471466064453
+  modules_lfo_1_rate_adsr:
+    alpha:
+    - 0.9572021961212158
+    attack:
+    - 0.23376676440238953
+    decay:
+    - 0.27329593896865845
+    release:
+    - 0.807407796382904
+    sustain:
+    - 0.8142501711845398
+  modules_lfo_2:
+    frequency:
+    - 0.25418058037757874
+    initial_phase:
+    - 0.5440250635147095
+    mod_depth:
+    - 0.5496083498001099
+    rsaw:
+    - 0.3965763449668884
+    saw:
+    - 0.4644681215286255
+    sin:
+    - 0.9877734184265137
+    sqr:
+    - 0.1687956005334854
+    tri:
+    - 0.15481162071228027
+  modules_lfo_2_amp_adsr:
+    alpha:
+    - 0.21138104796409607
+    attack:
+    - 0.2687479853630066
+    decay:
+    - 0.6275832056999207
+    release:
+    - 0.5154861211776733
+    sustain:
+    - 0.6823713183403015
+  modules_lfo_2_rate_adsr:
+    alpha:
+    - 0.2852838635444641
+    attack:
+    - 0.7566021680831909
+    decay:
+    - 0.8512219190597534
+    release:
+    - 0.9397201538085938
+    sustain:
+    - 0.05279095470905304
+  modules_mixer:
+    level:
+    - - 0.8085006475448608
+      - 0.0003799230034928769
+      - 0.0018740801606327295
+  modules_mod_matrix:
+    mod:
+    - - - 0.5160626173019409
+        - 0.6064565181732178
+        - 0.131595641374588
+        - 0.7493867874145508
+      - - 0.0054730698466300964
+        - 0.5548185110092163
+        - 0.6561099290847778
+        - 0.05269236117601395
+      - - 0.07691048085689545
+        - 0.46648597717285156
+        - 0.6171439290046692
+        - 0.30764299631118774
+      - - 0.4057186245918274
+        - 0.23559336364269257
+        - 0.8276472687721252
+        - 0.7464599609375
+      - - 0.014900353737175465
+        - 0.11238022893667221
+        - 0.017542093992233276
+        - 0.32182157039642334
+  modules_vco_1:
+    initial_phase:
+    - 0.8432499766349792
+    mod_depth:
+    - 0.3697737753391266
+    tuning:
+    - 0.17486611008644104
+  modules_vco_2:
+    initial_phase:
+    - 0.21359317004680634
+    mod_depth:
+    - 0.35445138812065125
+    shape:
+    - 0.0022711593192070723
+    tuning:
+    - 0.7659521698951721

@@ -1,0 +1,116 @@
+CaptureMode Parameter Roles — 78 parameters
+
+Scale convention: all YAML values are 0..1 unless noted.
+
+Bipolar mapping note (for mod_matrix):
+  If stored as 0..1 in YAML, convert to bipolar with:
+    bipolar = (v - 0.5) * 2    -> [-1..+1]
+  v=0.5 => 0 (neutral), v=0 => -1, v=1 => +1.
+
+INDEX | YAML PATH                          | ROLE / MEANING
+
+
+===============================
+LFO curve-basis weights (static)
+===============================
+In this CaptureMode mapping, modules_lfo_{1,2}.sin/tri/sqr/saw/rsaw are NOT time-domain LFO waveforms.
+They are static "shape basis" weights used to form the Post-EQ curve within each band:
+  - LFO1 base -> Post-EQ High curve family
+  - LFO2 base -> Post-EQ Low  curve family
+
+Think of them as blending 5 preset EQ-curve shapes. Higher weight => more of that curve shape.
+(Weights do not necessarily need to sum to 1; implementation may normalize internally.)
+
+Basis meanings (practical / ear-level):
+  sin  : bell / resonant-like, natural EQ emphasis around the center frequency (smooth, "EQ-ish").
+  tri  : shelf-leaning / gentle tilt, broad tonal lift/cut (air/body control without harsh edges).
+  sqr  : edge/bite emphasis, sharper transitions and more forward attack (tight/punch on low, bite on high).
+  saw  : fizz-cut / broad notch-like shaping; especially useful to tame harsh high fizz while keeping clarity.
+  rsaw : dark-tilt / reverse-saw; shifts weight toward smoother/darker balance (creamy top, less glare).
+
+Quick starting blends:
+  - Clean / edge-of-breakup: High {tri + sin + a touch of rsaw}, Low {tri + sin}
+  - RAT / high-gain:         High {saw + rsaw + a touch of sqr}, Low {sin + sqr}
+  - Big Muff:                High {saw + tri}, Low {tri + sin}
+
+
+
+------------------------------------------------------------
+    1 | modules_keyboard.midi_f0           | Input PreGain trim (dB).
+    2 | modules_keyboard.duration          | Output PostGain trim (dB).
+    3 | modules_vco_1.tuning               | Drive1 Amount (gain into nonlinear stage) [dB-mapped].
+    4 | modules_vco_1.initial_phase        | Drive1 Symmetry (even/odd balance; -1..+1 after mapping).
+    5 | modules_vco_1.mod_depth            | Drive1 Hardness (knee/clip sharpness).
+    6 | modules_vco_2.tuning               | Drive2 Amount (gain into nonlinear stage) [dB-mapped].
+    7 | modules_vco_2.initial_phase        | Drive2 Symmetry (even/odd balance; -1..+1 after mapping).
+    8 | modules_vco_2.mod_depth            | Drive2 Hardness (knee/clip sharpness).
+    9 | modules_vco_2.shape                | Fuzz Character Morph (Drive2 clip/texture character).
+   10 | modules_mixer.level[0]             | Clean Mix level (parallel) [dB].
+   11 | modules_mixer.level[1]             | Drive Mix level (parallel) [dB].
+   12 | modules_mixer.level[2]             | Noise Mix level (parallel) [dB]; Noise path is fixed.
+   13 | modules_adsr_1.attack              | PreEQ HPF cutoff (Hz, log-mapped).
+   14 | modules_adsr_1.decay               | PreEQ LPF cutoff (Hz, log-mapped).
+   15 | modules_adsr_1.sustain             | PreEQ low-shelf gain (dB).
+   16 | modules_adsr_1.release             | PreEQ high-shelf gain (dB).
+   17 | modules_adsr_1.alpha               | PreEQ tilt/curve (overall bright↔dark tilt / contour).
+   18 | modules_adsr_2.attack              | Tone stack Bass gain (dB).
+   19 | modules_adsr_2.decay               | Tone stack Mid gain (dB).
+   20 | modules_adsr_2.sustain             | Tone stack Treble gain (dB).
+   21 | modules_adsr_2.release             | Tone stack Presence gain (dB).
+   22 | modules_adsr_2.alpha               | Tone stack Mid-scoop depth (0=none → 1=deep scoop).
+   23 | modules_lfo_1.frequency            | PostEQ High: center frequency (Hz, log-mapped).
+   24 | modules_lfo_1.initial_phase        | PostEQ High: Q (resonance/width).
+   25 | modules_lfo_1.mod_depth            | PostEQ High: gain (dB) around the center/shape.
+   26 | modules_lfo_1.sin                  | PostEQ High: curve-basis weight A (static).
+   27 | modules_lfo_1.tri                  | PostEQ High: curve-basis weight B (static).
+   28 | modules_lfo_1.sqr                  | PostEQ High: curve-basis weight C (static).
+   29 | modules_lfo_1.saw                  | PostEQ High: curve-basis weight D (static).
+   30 | modules_lfo_1.rsaw                 | PostEQ High: curve-basis weight E (static).
+   31 | modules_lfo_2.frequency            | PostEQ Low: center frequency (Hz, log-mapped).
+   32 | modules_lfo_2.initial_phase        | PostEQ Low: Q (resonance/width).
+   33 | modules_lfo_2.mod_depth            | PostEQ Low: gain (dB) around the center/shape.
+   34 | modules_lfo_2.sin                  | PostEQ Low: curve-basis weight A (static).
+   35 | modules_lfo_2.tri                  | PostEQ Low: curve-basis weight B (static).
+   36 | modules_lfo_2.sqr                  | PostEQ Low: curve-basis weight C (static).
+   37 | modules_lfo_2.saw                  | PostEQ Low: curve-basis weight D (static).
+   38 | modules_lfo_2.rsaw                 | PostEQ Low: curve-basis weight E (static).
+   39 | modules_lfo_1_amp_adsr.attack      | High magnitude: trim (pre/PostEQ gain trim).
+   40 | modules_lfo_1_amp_adsr.decay       | High magnitude: drive-into-eq amount (push EQ block).
+   41 | modules_lfo_1_amp_adsr.sustain     | High magnitude: parallel mix weight (High PostEQ contribution).
+   42 | modules_lfo_1_amp_adsr.release     | High magnitude: saturation mix (nonlinear blend around High EQ).
+   43 | modules_lfo_1_amp_adsr.alpha       | High magnitude: output weight (final High-band contribution).
+   44 | modules_lfo_1_rate_adsr.attack     | High position/shape: shelf corner frequency (Hz).
+   45 | modules_lfo_1_rate_adsr.decay      | High position/shape: notch frequency (Hz).
+   46 | modules_lfo_1_rate_adsr.sustain    | High position/shape: notch Q.
+   47 | modules_lfo_1_rate_adsr.release    | High position/shape: tilt (bright↔dark within High block).
+   48 | modules_lfo_1_rate_adsr.alpha      | High position/shape: shape morph (basis blend/warp).
+   49 | modules_lfo_2_amp_adsr.attack      | Low magnitude: trim (pre/PostEQ gain trim).
+   50 | modules_lfo_2_amp_adsr.decay       | Low magnitude: drive-into-eq amount (push EQ block).
+   51 | modules_lfo_2_amp_adsr.sustain     | Low magnitude: parallel mix weight (Low PostEQ contribution).
+   52 | modules_lfo_2_amp_adsr.release     | Low magnitude: saturation mix (nonlinear blend around Low EQ).
+   53 | modules_lfo_2_amp_adsr.alpha       | Low magnitude: output weight (final Low-band contribution).
+   54 | modules_lfo_2_rate_adsr.attack     | Low position/shape: shelf corner frequency (Hz).
+   55 | modules_lfo_2_rate_adsr.decay      | Low position/shape: notch frequency (Hz).
+   56 | modules_lfo_2_rate_adsr.sustain    | Low position/shape: notch Q.
+   57 | modules_lfo_2_rate_adsr.release    | Low position/shape: tilt (tight↔loose / warm↔lean within Low block).
+   58 | modules_lfo_2_rate_adsr.alpha      | Low position/shape: shape morph (basis blend/warp).
+   59 | modules_mod_matrix.mod[0,0]        | Macro routing weight: R0 Drive1 gain <= C0 PreEQ(HPF/LPF/tilt/shelves) (bipolar).
+   60 | modules_mod_matrix.mod[0,1]        | Macro routing weight: R0 Drive1 gain <= C1 Tone stack(bass/middle/treble/presence) (bipolar).
+   61 | modules_mod_matrix.mod[0,2]        | Macro routing weight: R0 Drive1 gain <= C2 PostEQ High (bipolar).
+   62 | modules_mod_matrix.mod[0,3]        | Macro routing weight: R0 Drive1 gain <= C3 PostEQ Low (bipolar).
+   63 | modules_mod_matrix.mod[1,0]        | Macro routing weight: R1 Drive2 gain <= C0 PreEQ(HPF/LPF/tilt/shelves) (bipolar).
+   64 | modules_mod_matrix.mod[1,1]        | Macro routing weight: R1 Drive2 gain <= C1 Tone stack(bass/middle/treble/presence) (bipolar).
+   65 | modules_mod_matrix.mod[1,2]        | Macro routing weight: R1 Drive2 gain <= C2 PostEQ High (bipolar).
+   66 | modules_mod_matrix.mod[1,3]        | Macro routing weight: R1 Drive2 gain <= C3 PostEQ Low (bipolar).
+   67 | modules_mod_matrix.mod[2,0]        | Macro routing weight: R2 PreEQ HPF axis <= C0 PreEQ(HPF/LPF/tilt/shelves) (bipolar).
+   68 | modules_mod_matrix.mod[2,1]        | Macro routing weight: R2 PreEQ HPF axis <= C1 Tone stack(bass/middle/treble/presence) (bipolar).
+   69 | modules_mod_matrix.mod[2,2]        | Macro routing weight: R2 PreEQ HPF axis <= C2 PostEQ High (bipolar).
+   70 | modules_mod_matrix.mod[2,3]        | Macro routing weight: R2 PreEQ HPF axis <= C3 PostEQ Low (bipolar).
+   71 | modules_mod_matrix.mod[3,0]        | Macro routing weight: R3 PostHi gain axis <= C0 PreEQ(HPF/LPF/tilt/shelves) (bipolar).
+   72 | modules_mod_matrix.mod[3,1]        | Macro routing weight: R3 PostHi gain axis <= C1 Tone stack(bass/middle/treble/presence) (bipolar).
+   73 | modules_mod_matrix.mod[3,2]        | Macro routing weight: R3 PostHi gain axis <= C2 PostEQ High (bipolar).
+   74 | modules_mod_matrix.mod[3,3]        | Macro routing weight: R3 PostHi gain axis <= C3 PostEQ Low (bipolar).
+   75 | modules_mod_matrix.mod[4,0]        | Macro routing weight: R4 Noise/Safety <= C0 PreEQ(HPF/LPF/tilt/shelves) (bipolar).
+   76 | modules_mod_matrix.mod[4,1]        | Macro routing weight: R4 Noise/Safety <= C1 Tone stack(bass/middle/treble/presence) (bipolar).
+   77 | modules_mod_matrix.mod[4,2]        | Macro routing weight: R4 Noise/Safety <= C2 PostEQ High (bipolar).
+   78 | modules_mod_matrix.mod[4,3]        | Macro routing weight: R4 Noise/Safety <= C3 PostEQ Low (bipolar).

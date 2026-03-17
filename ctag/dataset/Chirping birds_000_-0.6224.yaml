@@ -1,0 +1,202 @@
+config:
+  batch_size: 1
+  buffer_size: !!python/object/apply:jax._src.array._reconstruct_array
+  - &id001 !!python/name:numpy.core.multiarray._reconstruct
+  - !!python/tuple
+    - &id002 !!python/name:numpy.ndarray
+    - !!python/tuple
+      - 0
+    - !!binary |
+      Yg==
+  - !!python/tuple
+    - 1
+    - !!python/tuple []
+    - &id003 !!python/object/apply:numpy.dtype
+      args:
+      - i4
+      - false
+      - true
+      state: !!python/tuple
+      - 3
+      - <
+      - null
+      - null
+      - null
+      - -1
+      - -1
+      - 0
+    - false
+    - !!binary |
+      AHcBAA==
+  - named_shape: &id004 {}
+    weak_type: false
+  buffer_size_seconds: 2
+  control_buffer_size: !!python/object/apply:jax._src.array._reconstruct_array
+  - *id001
+  - !!python/tuple
+    - *id002
+    - !!python/tuple
+      - 0
+    - !!binary |
+      Yg==
+  - !!python/tuple
+    - 1
+    - !!python/tuple []
+    - *id003
+    - false
+    - !!binary |
+      wAMAAA==
+  - named_shape: *id004
+    weak_type: false
+  control_rate: 480
+  eps: 1.0e-06
+  sample_rate: 48000
+params:
+  modules_adsr_1:
+    alpha:
+    - 0.9499574304
+    attack:
+    - 0.8246691823
+    decay:
+    - 0.4026497304
+    release:
+    - 0.1752129942
+    sustain:
+    - 0.1356011331
+  modules_adsr_2:
+    alpha:
+    - 0.4620494843
+    attack:
+    - 0.8724599481
+    decay:
+    - 0.3583491147
+    release:
+    - 0.152260527
+    sustain:
+    - 0.1168234944
+  modules_keyboard:
+    duration:
+    - 0.3153015077
+    midi_f0:
+    - 0.9363583326
+  modules_lfo_1:
+    frequency:
+    - 0.9670673609
+    initial_phase:
+    - 0.262940526
+    mod_depth:
+    - 0.9556917548
+    rsaw:
+    - 0.4702291787
+    saw:
+    - 0.498644948
+    sin:
+    - 0.2984597087
+    sqr:
+    - 0.9119431376
+    tri:
+    - 0.3108263314
+  modules_lfo_1_amp_adsr:
+    alpha:
+    - 0.7670896053
+    attack:
+    - 0.0122631937
+    decay:
+    - 0.7385007739
+    release:
+    - 0
+    sustain:
+    - 0.2695809007
+  modules_lfo_1_rate_adsr:
+    alpha:
+    - 0.0269273631
+    attack:
+    - 0.9776428938
+    decay:
+    - 0.9302501082
+    release:
+    - 0.2864226997
+    sustain:
+    - 0.4923218191
+  modules_lfo_2:
+    frequency:
+    - 0.6137930155
+    initial_phase:
+    - 0.4010983407
+    mod_depth:
+    - 0.8470051885
+    rsaw:
+    - 0.0994266421
+    saw:
+    - 0.1578885913
+    sin:
+    - 0.7987020016
+    sqr:
+    - 0.9801872969
+    tri:
+    - 0.2705314457
+  modules_lfo_2_amp_adsr:
+    alpha:
+    - 0.6484531164
+    attack:
+    - 0.256996572
+    decay:
+    - 0.1313391477
+    release:
+    - 0.2290887535
+    sustain:
+    - 0.3376050293
+  modules_lfo_2_rate_adsr:
+    alpha:
+    - 0.1265608966
+    attack:
+    - 0.6608666182
+    decay:
+    - 0.8152990937
+    release:
+    - 0.1907052249
+    sustain:
+    - 0.6065058112
+  modules_mixer:
+    level:
+    - - 0.1238268465
+      - 0.1017030627
+      - 0.0077165007
+  modules_mod_matrix:
+    mod:
+    - - - 0.0174099337
+        - 0.4554407895
+        - 0.8748807907
+        - 0.477343291
+      - - 0.4328435063
+        - 0.1011556983
+        - 0.0119430283
+        - 0.4711521864
+      - - 0.1154357642
+        - 0.3661425114
+        - 0.8732658625
+        - 0.59471035
+      - - 0.2679429352
+        - 0.140398562
+        - 0.4042578936
+        - 0.9895957112
+      - - 0.1249224469
+        - 0.219879657
+        - 0.4234826267
+        - 0.4386900067
+  modules_vco_1:
+    initial_phase:
+    - 0.3094350696
+    mod_depth:
+    - 0.8851268888
+    tuning:
+    - 0.1956289858
+  modules_vco_2:
+    initial_phase:
+    - 0.7392268777
+    mod_depth:
+    - 0.8805621862
+    shape:
+    - 0.4856033027
+    tuning:
+    - 0.9085330367
