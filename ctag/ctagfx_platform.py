@@ -90,6 +90,39 @@ def _build_repro_cmds(run_id: str, ctag_fx_dir: str = "./ctag_fx", ctag_fx_scrip
 def _cmd_list_to_shell(cmd_list: list[str]) -> str:
     return " ".join(cmd_list)
 
+def _find_exploratory_preview_wav(yaml_path: str) -> Optional[str]:
+    ypath = Path(yaml_path)
+    paired = ypath.with_suffix(".wav")
+    if paired.exists():
+        return str(paired)
+
+    wavs = sorted(ypath.parent.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if wavs:
+        return str(wavs[0])
+    return None
+
+def _pick_terminal_audio_cmd(audio_path: str) -> Optional[list[str]]:
+    candidates = [
+        ["paplay", audio_path],
+        ["aplay", audio_path],
+        ["ffplay", "-nodisp", "-autoexit", audio_path],
+        ["mpv", "--no-video", audio_path],
+    ]
+    for cmd in candidates:
+        if shutil.which(cmd[0]):
+            return cmd
+    return None
+
+def _play_audio_preview(audio_path: str) -> Optional[str]:
+    cmd = _pick_terminal_audio_cmd(audio_path)
+    if not cmd:
+        return None
+    try:
+        subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        return None
+    return _cmd_list_to_shell(cmd)
+
 def _run_ctag_fx_and_collect(run_dir: Path, ctag_fx_dir: str = "./ctag_fx", ctag_fx_script: str = "ctag_fx.py") -> dict:
     env = os.environ.copy()
     env["CTAG_DIAG"] = "1"
@@ -523,8 +556,10 @@ def run_exploratory(user_prompt: str, cfg: ExploratoryConfig) -> dict:
     subprocess.run(cmd, check=True)
 
     latest_yaml = AR_fx.pick_latest_yaml(AR_fx.EXPERIMENT_ROOT)
+    preview_wav = _find_exploratory_preview_wav(latest_yaml)
     return {
         "latest_yaml": latest_yaml,
+        "preview_wav": preview_wav,
         "rag_prompts": rag_prompts,
         "ai_engine_prompt": ai_engine_prompt,
         "final_prompt": final_prompt,
@@ -680,6 +715,32 @@ def run_hybrid(user_prompt: str, exp_cfg: ExploratoryConfig, alpha: float = 0.35
 # Replace your parse_args()/main() with this section.
 # ============================
 
+def _prompt_exploratory_settings(current_mix: int = 4, current_use_raw: bool = False,
+                                 current_iter: Optional[int] = None) -> tuple[int, bool, int]:
+    try:
+        default_mix = str(current_mix)
+        k_str = input(f"\nUSER: Gene mix count? (Enter = {default_mix} / 0 = original mode): ").strip()
+        mix_count = current_mix if k_str == "" else int(k_str)
+    except ValueError:
+        mix_count = current_mix
+
+    print("\n[Select Prompt Mode for Exploratory Engine]")
+    print("1. Raw Input")
+    print("2. AI Optimized (recommended)")
+    default_prompt_mode = "1" if current_use_raw else "2"
+    pm = input(f"Select (Enter = {default_prompt_mode}): ").strip()
+    use_raw_prompt = current_use_raw if pm == "" else (pm == "1")
+
+    rec_iter = 300 if mix_count == 0 else 100
+    default_iter = rec_iter if current_iter is None else current_iter
+    try:
+        iter_str = input(f"\nUSER: Iterations? (Enter = {default_iter}, recommended {rec_iter}): ").strip()
+        target_iter = default_iter if iter_str == "" else int(iter_str)
+    except ValueError:
+        target_iter = default_iter
+
+    return mix_count, use_raw_prompt, target_iter
+
 def interactive_main():
     print("🎛️  CTAG-FX Platform Orchestrator (Exploratory / Objective / Hybrid)")
     print("   - Exploratory: A&R-CTAG -> YAML -> CTAG-FX")
@@ -726,24 +787,11 @@ def interactive_main():
     use_raw_prompt = False
 
     if final_mode in ("exploratory", "hybrid"):
-        try:
-            k_str = input("\nUSER: Gene mix count? (default: 4 / 0 = original mode): ").strip()
-            mix_count = 4 if k_str == "" else int(k_str)
-        except ValueError:
-            mix_count = 4
-
-        print("\n[Select Prompt Mode for Exploratory Engine]")
-        print("1. Raw Input")
-        print("2. AI Optimized (recommended)")
-        pm = input("Select (Enter = 2): ").strip()
-        use_raw_prompt = (pm == "1")
-
-        rec_iter = 300 if mix_count == 0 else 100
-        try:
-            iter_str = input(f"\nUSER: Iterations? (Enter = recommended {rec_iter}): ").strip()
-            target_iter = rec_iter if iter_str == "" else int(iter_str)
-        except ValueError:
-            target_iter = rec_iter
+        mix_count, use_raw_prompt, target_iter = _prompt_exploratory_settings(
+            current_mix=4,
+            current_use_raw=False,
+            current_iter=None,
+        )
 
     # (hybrid alpha prompt stays only for hybrid)
     alpha = 0.35
@@ -784,13 +832,87 @@ def interactive_main():
 
     if final_mode == "exploratory":
         print("\n[Run] Exploratory: A&R-CTAG -> YAML -> CTAG-FX")
-        exp = run_exploratory(user_input, exp_cfg)
+        exp_attempts = 0
+        preview_play_cmd = None
+        while True:
+            exp_attempts += 1
+            print(f"[Exploratory] attempt {exp_attempts}: generating preview audio...")
+            exp = run_exploratory(user_input, exp_cfg)
+            preview_wav = exp.get("preview_wav")
+            if preview_wav and os.path.exists(preview_wav):
+                preview_name = f"exploratory_preview_attempt_{exp_attempts:02d}.wav"
+                shutil.copy2(preview_wav, run_dir / "audio" / preview_name)
+                print(f"[Preview] listen to: {preview_wav}")
+                print(f"[Preview] copied to: {run_dir / 'audio' / preview_name}")
+                preview_play_cmd = _play_audio_preview(preview_wav)
+                if preview_play_cmd:
+                    print(f"[Preview] played in terminal with: {preview_play_cmd}")
+                else:
+                    print("[Preview] no supported terminal audio player found; listen using the saved wav path above.")
+            else:
+                print("[Preview] exploratory audio path not found automatically; you can still inspect the latest experiment output.")
+                preview_play_cmd = None
+            rerun_requested = False
+            abort_requested = False
+            setup_requested = False
+            while True:
+                review = input("\nUSER: Preview okay? Enter=accept / p=play again / r=rerun exploratory / s=setup again / q=abort: ").strip().lower()
+                if review in ("", "y", "yes", "ok", "accept"):
+                    break
+                if review in ("p", "play"):
+                    if preview_wav and os.path.exists(preview_wav):
+                        preview_play_cmd = _play_audio_preview(preview_wav)
+                        if preview_play_cmd:
+                            print(f"[Preview] replayed in terminal with: {preview_play_cmd}")
+                        else:
+                            print("[Preview] replay requested, but no supported terminal audio player was found.")
+                    else:
+                        print("[Preview] replay requested, but preview wav was not found.")
+                    continue
+                if review in ("r", "retry", "n", "no"):
+                    rerun_requested = True
+                    break
+                if review in ("s", "setup", "settings"):
+                    setup_requested = True
+                    break
+                if review in ("q", "quit", "abort", "exit"):
+                    abort_requested = True
+                    break
+                print("[Preview] please press Enter to accept, p to replay, r to rerun, s to change settings, or q to abort.")
+            if setup_requested:
+                mix_count, use_raw_prompt, target_iter = _prompt_exploratory_settings(
+                    current_mix=mix_count,
+                    current_use_raw=use_raw_prompt,
+                    current_iter=target_iter,
+                )
+                exp_cfg = ExploratoryConfig(
+                    mix_count=mix_count,
+                    iter_count=target_iter,
+                    popsize=100,
+                    device="cuda",
+                    use_ai_prompt=(not use_raw_prompt),
+                )
+                print("[Exploratory] settings updated. Rerunning with the new setup...")
+                continue
+            if rerun_requested:
+                print("[Exploratory] rerunning from the same prompt and settings...")
+                continue
+            if abort_requested:
+                print("[Stop] exploratory run aborted before CTAG-FX handoff.")
+                return
+            if review in ("", "y", "yes", "ok", "accept"):
+                break
         if exp.get("used_ai_prompt"):
             _write_text(run_dir / "prompts" / "engine_prompt.txt", exp.get("final_prompt", ""))
         try:
             shutil.copy2(exp["latest_yaml"], run_dir / "yaml" / "exploratory_source.yaml")
         except Exception:
             pass
+        if exp.get("preview_wav") and os.path.exists(exp["preview_wav"]):
+            try:
+                shutil.copy2(exp["preview_wav"], run_dir / "audio" / "exploratory_preview_accepted.wav")
+            except Exception:
+                pass
         fx = run_ctag_fx_with_yaml(exp["latest_yaml"], ctag_fx_dir="./ctag_fx", run_dir=run_dir)
         repro = _build_repro_cmds(run_dir.name, ctag_fx_dir="./ctag_fx", ctag_fx_script="ctag_fx.py")
         repro["explore_deterministic"] = exp.get("text2synth_cmd")
@@ -800,10 +922,13 @@ def interactive_main():
             "router": routed,
             "user_prompt": user_input,
             "exploratory": {
+                "attempts": exp_attempts,
                 "mix_count": mix_count,
                 "iter": target_iter,
                 "use_ai_prompt": (not use_raw_prompt),
                 "top_k_preset_paths": exp.get("best_paths", []),
+                "preview_wav": exp.get("preview_wav"),
+                "preview_player_cmd": preview_play_cmd,
                 "text2synth_cmd": exp.get("text2synth_cmd"),
             },
             "ctag_fx": fx,
