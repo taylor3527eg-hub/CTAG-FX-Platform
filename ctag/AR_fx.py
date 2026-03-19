@@ -6,6 +6,7 @@ import subprocess
 import csv
 from datetime import datetime
 import torch
+import json
 from openai import OpenAI
 from sentence_transformers import SentenceTransformer, util
 
@@ -39,6 +40,12 @@ if not os.path.exists(TEXT2SYNTH_SCRIPT):
 # Initialize Clients
 client = OpenAI(api_key=OPENAI_API_KEY)
 rag_model = SentenceTransformer('all-MiniLM-L6-v2')
+
+def hydra_string_arg(s: str) -> str:
+    cleaned = str(s).strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+        cleaned = cleaned[1:-1].strip()
+    return json.dumps(cleaned)
 
 def get_technical_prompts(user_input):
     """
@@ -260,10 +267,9 @@ def main():
         init_option = ""
         mode_msg = "Original Random Noise Start"
 
-    safe_prompt_arg = final_prompt.replace('"', '\\"')
     cmd = [
         "python", TEXT2SYNTH_SCRIPT,
-        f'general.prompts="{safe_prompt_arg}"', # Inject selected prompt
+        f"general.prompts={hydra_string_arg(final_prompt)}", # Inject selected prompt
         "system.device=cuda",
         "general.popsize=100",
         f"general.iter={target_iter}"

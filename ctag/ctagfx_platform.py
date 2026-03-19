@@ -90,6 +90,14 @@ def _build_repro_cmds(run_id: str, ctag_fx_dir: str = "./ctag_fx", ctag_fx_scrip
 def _cmd_list_to_shell(cmd_list: list[str]) -> str:
     return " ".join(cmd_list)
 
+def _hydra_string_arg(s: str) -> str:
+    # subprocess list mode does not need shell quoting; JSON quoting gives Hydra
+    # one clean string token even when the prompt already contains spaces or quotes.
+    cleaned = str(s).strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+        cleaned = cleaned[1:-1].strip()
+    return json.dumps(cleaned)
+
 def _find_exploratory_preview_wav(yaml_path: str) -> Optional[str]:
     ypath = Path(yaml_path)
     paired = ypath.with_suffix(".wav")
@@ -541,10 +549,9 @@ def run_exploratory(user_prompt: str, cfg: ExploratoryConfig) -> dict:
     else:
         best_paths = []
 
-    safe_prompt_arg = final_prompt.replace('"', '\"')
     cmd = [
         "python", AR_fx.TEXT2SYNTH_SCRIPT,
-        f'general.prompts="{safe_prompt_arg}"',
+        f"general.prompts={_hydra_string_arg(final_prompt)}",
         f"system.device={cfg.device}",
         f"general.popsize={cfg.popsize}",
         f"general.iter={cfg.iter_count}",
