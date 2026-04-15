@@ -94,7 +94,21 @@ def main(cfg: Config) -> None:
     ##############################################
     # Load model
     ##############################################
-    model = instantiate(cfg.model.model)
+    try:
+        model = instantiate(cfg.model.model)
+    except Exception as e:
+        oom_error_type = getattr(torch, "OutOfMemoryError", None)
+        oom_like = (oom_error_type is not None and isinstance(e, oom_error_type)) or (
+            "out of memory" in str(e).lower()
+        )
+        requested_device = str(getattr(cfg.system, "device", "")).lower()
+        if oom_like and requested_device == "cuda":
+            print("⚠️ CLAP model CUDA OOM. Falling back to CPU for embedding.")
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            model = instantiate(cfg.model.model, device="cpu")
+        else:
+            raise
 
     ##############################################
     # Initialize synthesizer, JIT once
@@ -108,17 +122,21 @@ def main(cfg: Config) -> None:
 
     # Get initial parameters to initialize algorithm
     # If +init_presets='path' is provided via command line, execute genetic injection
-    if "init_presets" in cfg and cfg.init_presets is not None:
+    use_injected_init = "init_presets" in cfg and cfg.init_presets is not None
+    if use_injected_init:
         print(f"\n🧬 [A&R-CTAG] Injecting Genetic Diversity...")
         # Split paths separated by '|'
         preset_paths = cfg.init_presets.split('|')
         print(f"   -> Mixed genes: {len(preset_paths)} presets")
 
-        # Fill 100 slots (batch_size) evenly using the selected presets
-        # Example: indices 0,4,8.. use preset #1 / 1,5,9.. use preset #2 ...
-        
-        target_params_list = []
-        
+        rag_ratio = 0.50
+        rag_count = int(batch_size * rag_ratio)
+        random_count = batch_size - rag_count
+        print(
+            f"   -> Population mix: "
+            f"{rag_count} RAG / {random_count} random"
+        )
+
         # Preload all selected presets in advance
         loaded_presets_data = []
         for path in preset_paths:
@@ -133,13 +151,10 @@ def main(cfg: Config) -> None:
                 else:
                     # If a value is scalar, wrap it as 1D; if list, keep as-is and convert
                     val = v if isinstance(v, list) else [v]
-                    new_d[k] = jnp.array(val)
+                    new_d[k] = jnp.asarray(val, dtype=jnp.float32)
             return new_d
 
-        # Use the first preset as the structural reference, then fill values
-        # Note: instead of hardcoding, use a clean 'copy-then-overwrite values' strategy
-        
-        # 1. Initialize 100 entries randomly first
+        # 1. Initialize full population randomly first
         params = synth.init(PRNG_key.split())
         
         # 2. Flax parameters are immutable (Frozen), so direct modification is cumbersome.
@@ -148,29 +163,26 @@ def main(cfg: Config) -> None:
         for p_data in loaded_presets_data:
              frozen_presets.append(freeze(recursive_array_convert(p_data)))
              
-        # 3. Parameter merging (interleaving)
-        #    Flatten all parameters using Flax flatten_dict
-        #    Then replace values across the 100-item batch dimension
+        # 3. Parameter merging
+        #    - First block: exact RAG preset seeds
+        #    - Second block: pure random seeds for exploration
         
         flat_random = flax.traverse_util.flatten_dict(params)
         flat_presets = [flax.traverse_util.flatten_dict(fp) for fp in frozen_presets]
         
         new_flat_params = {}
-# [Updated loop] If a key is missing, fall back to random values
         for key, val in flat_random.items():
-            # val shape is (100, ...)
+            # val shape is (batch_size, ...)
             mixed_values = []
             
-            for i in range(batch_size): 
-                preset_idx = i % len(flat_presets)
-                
-                # Core fix: check whether the key exists in the selected preset
-                if key in flat_presets[preset_idx]:
-                    # If the gene exists in the preset, use it
-                    origin_val = flat_presets[preset_idx][key][0]
+            for i in range(batch_size):
+                if i < rag_count:
+                    preset_idx = i % len(flat_presets)
+                    if key in flat_presets[preset_idx]:
+                        origin_val = flat_presets[preset_idx][key][0]
+                    else:
+                        origin_val = val[i]
                 else:
-                    # If missing in the preset, use the original random value (val[i]) as mutation
-                    # print(f"⚠️ Missing gene {key} in preset {preset_idx}, using random mutation.") # debug
                     origin_val = val[i]
                     
                 mixed_values.append(origin_val)
@@ -188,7 +200,7 @@ def main(cfg: Config) -> None:
 
 
     fparams_dict = flax.traverse_util.flatten_dict(params)
-    fparams_array = jnp.concatenate(
+    initial_fparams_array = jnp.concatenate(
         [x.reshape(batch_size, -1) for x in fparams_dict.values()],
         axis=1
     )
@@ -252,12 +264,15 @@ def main(cfg: Config) -> None:
             ##############################################
             # Reinitialize synth per run
             ##############################################
-            params = synth.init(PRNG_key.split())
-            fparams_dict = flax.traverse_util.flatten_dict(params)
-            fparams_array = jnp.concatenate(
-                [x.reshape(batch_size, -1) for x in fparams_dict.values()],
-                axis=1
-            )
+            if use_injected_init:
+                fparams_array = initial_fparams_array
+            else:
+                params = synth.init(PRNG_key.split())
+                fparams_dict = flax.traverse_util.flatten_dict(params)
+                fparams_array = jnp.concatenate(
+                    [x.reshape(batch_size, -1) for x in fparams_dict.values()],
+                    axis=1
+                )
 
             ##############################################
             # Create the logs and results directories

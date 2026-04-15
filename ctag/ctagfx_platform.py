@@ -545,7 +545,12 @@ def run_exploratory(user_prompt: str, cfg: ExploratoryConfig) -> dict:
 
     if cfg.mix_count > 0:
         search_queries = [user_prompt] + rag_prompts
-        best_paths = AR_fx.find_top_k_presets(search_queries, k=cfg.mix_count)
+        best_paths = AR_fx.find_top_k_presets(
+            user_prompt,
+            search_queries,
+            k=cfg.mix_count,
+            scoring_prompt=final_prompt,
+        )
     else:
         best_paths = []
 
