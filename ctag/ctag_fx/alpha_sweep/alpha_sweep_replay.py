@@ -8,11 +8,12 @@ import yaml
 # =========================
 # Fixed filenames (same folder)
 # =========================
-OBJ_FILE = Path("objective_source.yaml")
-EXP_FILE = Path("exploratory_source.yaml")
+PROMPT_CONSISTENT_FILE = Path("prompt_consistent_source.yaml")
+CHARACTER_REINTERPRETATION_FILE = Path("character_reinterpretation_source.yaml")
 OUT_DIR = Path("alpha_sweep_yaml")
+TRANSITIONAL_CHARACTER_MODE = "Transitional-Character FX Mode"
 
-# 3 hybrid variations (you can tweak later)
+# 3 transitional-character variations (you can tweak later)
 ALPHAS = [0.25, 0.50, 0.75]
 
 
@@ -43,7 +44,7 @@ def blend_scalar(a, b, alpha):
         return (1.0 - alpha) * fa + alpha * fb
 
     # non-numeric fallback (categorical/string/bool/etc.)
-    # keep objective for lower alpha, exploratory for higher alpha
+    # keep prompt-consistent values for lower alpha, character-reinterpretation values for higher alpha
     return b if alpha >= 0.5 else a
 
 
@@ -116,7 +117,7 @@ def load_yaml(path: Path):
     try:
         return yaml.safe_load(text)
     except yaml.YAMLError:
-        # Some exploratory YAMLs include Python/JAX tags outside `params:`.
+        # Some character-reinterpretation YAMLs include Python/JAX tags outside `params:`.
         # For alpha blending we only need the parameter tree.
         return load_params_block(path)
 
@@ -143,29 +144,29 @@ def get_params(root):
 # Main
 # =========================
 def main():
-    if not OBJ_FILE.exists():
-        raise FileNotFoundError(f"Missing {OBJ_FILE}")
-    if not EXP_FILE.exists():
-        raise FileNotFoundError(f"Missing {EXP_FILE}")
+    if not PROMPT_CONSISTENT_FILE.exists():
+        raise FileNotFoundError(f"Missing {PROMPT_CONSISTENT_FILE}")
+    if not CHARACTER_REINTERPRETATION_FILE.exists():
+        raise FileNotFoundError(f"Missing {CHARACTER_REINTERPRETATION_FILE}")
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    obj_root = load_yaml(OBJ_FILE)
-    exp_root = load_yaml(EXP_FILE)
+    prompt_root = load_yaml(PROMPT_CONSISTENT_FILE)
+    character_root = load_yaml(CHARACTER_REINTERPRETATION_FILE)
 
-    obj_params, obj_has_params_key = get_params(obj_root)
-    exp_params, exp_has_params_key = get_params(exp_root)
+    prompt_params, prompt_has_params_key = get_params(prompt_root)
+    character_params, character_has_params_key = get_params(character_root)
 
-    # Use objective file as the output template/base (keeps metadata structure stable)
+    # Use prompt-consistent file as the output template/base (keeps metadata structure stable)
     for alpha in ALPHAS:
         alpha = clamp01(alpha)
 
-        blended_params = blend_any(obj_params, exp_params, alpha)
+        blended_params = blend_any(prompt_params, character_params, alpha)
         blended_params = round_floats(blended_params, ndigits=6)
 
-        out_root = copy.deepcopy(obj_root)
+        out_root = copy.deepcopy(prompt_root)
 
-        if obj_has_params_key:
+        if prompt_has_params_key:
             out_root["params"] = blended_params
         else:
             out_root = blended_params
@@ -174,14 +175,15 @@ def main():
         if isinstance(out_root, dict):
             out_root.setdefault("_alpha_sweep_info", {})
             out_root["_alpha_sweep_info"] = {
-                "mode": "hybrid_replay",
+                "mode": "transitional_character_replay",
+                "mode_name": TRANSITIONAL_CHARACTER_MODE,
                 "alpha": round(alpha, 4),
-                "objective_source": str(OBJ_FILE.name),
-                "exploratory_source": str(EXP_FILE.name),
+                "prompt_consistent_source": str(PROMPT_CONSISTENT_FILE.name),
+                "character_reinterpretation_source": str(CHARACTER_REINTERPRETATION_FILE.name),
             }
 
         tag = f"{alpha:.2f}".replace(".", "p")
-        out_path = OUT_DIR / f"hybrid_alpha_{tag}.yaml"
+        out_path = OUT_DIR / f"transitional_alpha_{tag}.yaml"
         save_yaml(out_path, out_root)
         print(f"[OK] Wrote {out_path}")
 
@@ -189,11 +191,12 @@ def main():
         outputs = []
         for a in ALPHAS:
             tag = f"{a:.2f}".replace(".", "p")
-            outputs.append(str(OUT_DIR / f"hybrid_alpha_{tag}.yaml"))
+            outputs.append(str(OUT_DIR / f"transitional_alpha_{tag}.yaml"))
 
         manifest = {
-            "objective_source": str(OBJ_FILE.name),
-            "exploratory_source": str(EXP_FILE.name),
+            "mode_name": TRANSITIONAL_CHARACTER_MODE,
+            "prompt_consistent_source": str(PROMPT_CONSISTENT_FILE.name),
+            "character_reinterpretation_source": str(CHARACTER_REINTERPRETATION_FILE.name),
             "outdir": str(OUT_DIR),
             "alphas": [round(a, 4) for a in ALPHAS],
             "outputs": outputs,

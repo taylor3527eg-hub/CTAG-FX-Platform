@@ -60,6 +60,7 @@ def log(
         "%s.wav" % outf,
         np.asarray(audio).squeeze(),
         samplerate,
+        subtype="PCM_24",
     )
 
     # Save synth specs

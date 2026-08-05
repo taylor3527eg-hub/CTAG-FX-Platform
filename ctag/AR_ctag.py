@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import csv
 import tempfile
+import argparse
 from datetime import datetime
 import torch
 import json
@@ -23,6 +24,8 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATASET_DIR = os.path.join(BASE_DIR, "dataset")
 TEXT2SYNTH_SCRIPT = os.path.join(BASE_DIR, "text2synth.py")
 SCORE_PRESETS_SCRIPT = os.path.join(BASE_DIR, "score_presets.py")
+CHARACTER_REINTERPRETATION_MODE = "Character-Reinterpretation FX Mode"
+CTAG_BASELINE_MODE = "CTAG Baseline Mode"
 
 # 3. Load environment variables
 from dotenv import load_dotenv
@@ -33,7 +36,7 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 if not os.path.exists(DATASET_DIR):
     print(f"🚨 [Error] Dataset folder not found!")
     print(f"   - Expected location: {DATASET_DIR}")
-    print("   - Fix: Create a 'dataset_fx' folder in the same directory as AR_fx.py.")
+    print("   - Fix: Create a 'dataset_fx' folder in the same directory as AR_ctag.py.")
     sys.exit(1)
 
 if not os.path.exists(TEXT2SYNTH_SCRIPT):
@@ -523,14 +526,14 @@ def log_prompt_history(user_input, final_prompt, mode, mix_count, iter_count):
         print(f"   ⚠️ [Log Error] Failed to write log: {e}")
 
 def main():
-    print("🎹 A&R-CTAG Orchestrator (Ultimate Integrated Mode)")
+    print(f"🎹 A&R-CTAG Orchestrator ({CHARACTER_REINTERPRETATION_MODE})")
     
     # 1. Input sound description
     user_input = input("USER: Please describe the sound you want: ")
     
     # 2. Input number of genes to mix (with default handling)
     try:
-        k_str = input("USER: Enter the number of genes to mix (default: 4 / enter 0 for original mode): ")
+        k_str = input("USER: Enter the number of genes to mix (default: 4 / enter 0 for CTAG baseline): ")
         mix_count = 4 if k_str.strip() == "" else int(k_str)
     except ValueError:
         print("⚠️ Invalid number. Proceeding with default value 4.")
@@ -559,10 +562,10 @@ def main():
     # 5. Iteration count (Iter) settings (full-control feature)
     if mix_count == 0:
         rec_iter = 300
-        mode_name = "Original Mode"
+        mode_name = CTAG_BASELINE_MODE
     else:
         rec_iter = 100
-        mode_name = "Hybrid Mode"
+        mode_name = CHARACTER_REINTERPRETATION_MODE
 
     try:
         iter_str = input(f"\nUSER: Enter iteration count (iter) (press Enter for recommended {mode_name} value {rec_iter}): ")
@@ -573,7 +576,7 @@ def main():
 
     # 6. Run RAG search
     if mix_count > 0:
-        # Hybrid queries: user input + GPT-expanded prompts
+        # Character-reinterpretation queries: user input + GPT-expanded prompts
         search_queries = [user_input] + rag_prompts
         print(f"\n[2] RAG is scanning the dataset and mixing {mix_count} genes...")
         best_paths = find_top_k_presets(
@@ -588,17 +591,17 @@ def main():
             for p in best_paths:
                 print(f"     - {os.path.basename(p)}")
     else:
-        print("\n[2] Original CTAG mode selected; skipping retrieval.")
+        print("\n[2] CTAG baseline selected; skipping retrieval.")
         best_paths = []
 
     # 7. Build command and execute
     if mix_count > 0 and best_paths:
         joined_paths = "|".join(best_paths)
         init_option = f'+init_presets="{joined_paths}"'
-        mode_msg = "Hybrid Genetic Injection"
+        mode_msg = CHARACTER_REINTERPRETATION_MODE
     else:
         init_option = ""
-        mode_msg = "Original Random Noise Start"
+        mode_msg = CTAG_BASELINE_MODE
 
     cmd = [
         "python", TEXT2SYNTH_SCRIPT,
@@ -642,10 +645,26 @@ def handoff_and_run(yaml_path: str):
 
 if __name__ == "__main__":
     try:
+        parser = argparse.ArgumentParser(description="Run A&R-CTAG and report its generated output.")
+        parser.add_argument(
+            "--run-ctag-fx",
+            action="store_true",
+            help="After A&R-CTAG generation, also hand the latest YAML to CTAG-FX.",
+        )
+        args = parser.parse_args()
+
         main()
         latest_yaml = pick_latest_yaml(EXPERIMENT_ROOT)
-        print("[V1] picked yaml:", latest_yaml)
-        handoff_and_run(latest_yaml)
+        print("[A&R-CTAG] output YAML:", latest_yaml)
+
+        paired_wav = os.path.splitext(latest_yaml)[0] + ".wav"
+        if os.path.exists(paired_wav):
+            print("[A&R-CTAG] output audio:", paired_wav)
+
+        if args.run_ctag_fx:
+            handoff_and_run(latest_yaml)
+        else:
+            print("[A&R-CTAG] CTAG-FX handoff skipped. Use --run-ctag-fx to render through CTAG-FX.")
     except subprocess.CalledProcessError as e:
         print(f"🚨 [Error] Engine execution failed: {e}")
         sys.exit(e.returncode or 1)

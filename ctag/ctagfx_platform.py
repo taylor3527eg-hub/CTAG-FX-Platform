@@ -1,14 +1,14 @@
 # ctagfx_platform.py
 # Unified platform: Intent Router -> (A&R-CTAG -> YAML) OR (LLM -> YAML) -> CTAG-FX
 #
-# Drop this next to AR_fx.py / text2synth.py, and ensure ./ctag_fx has:
+# Drop this next to AR_ctag.py / text2synth.py, and ensure ./ctag_fx has:
 #   - ctag_fx.py
 #   - TonexDI_RAW.wav (or change INPUT_WAV in ctag_fx.py)
 #
 # Usage examples:
 #   python ctagfx_platform.py --prompt "Dreamy yet vintage fuzz" --mode auto
-#   python ctagfx_platform.py --prompt "toneX DI exactly like mesa recto" --mode objective
-#   python ctagfx_platform.py --prompt "Super-experimental, bizarre spectra" --mode exploratory --mix 4 --iter 120
+#   python ctagfx_platform.py --prompt "toneX DI exactly like mesa recto" --mode prompt_consistent
+#   python ctagfx_platform.py --prompt "Super-experimental, bizarre spectra" --mode character_reinterpretation --mix 4 --iter 120
 #
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ import re
 import json
 import yaml
 import shutil
-import argparse
 import subprocess
 from dataclasses import dataclass
 from typing import Any, Dict, Literal, Optional
@@ -26,9 +25,9 @@ from typing import Any, Dict, Literal, Optional
 # Run logging (minimal)
 # - Creates runs/<timestamp_hash>/ with manifest.json, prompts/, yaml/, audio/, logs/
 # - Captures CTAG_DIAG=1 output from CTAG-FX and writes diag_summary.json
-# - Stores repro commands (render + explore cmd)
+# - Stores repro commands (render + character reinterpretation cmd)
 # - Does NOT copy input WAV; stores input path only
-# - Does NOT store AR_fx system prompt; may store AI engine prompt (final prompt) if used
+# - Does NOT store AR_ctag system prompt; may store AI engine prompt (final prompt) if used
 # ------------------------------------------------------------
 import time
 import hashlib
@@ -98,7 +97,7 @@ def _hydra_string_arg(s: str) -> str:
         cleaned = cleaned[1:-1].strip()
     return json.dumps(cleaned)
 
-def _find_exploratory_preview_wav(yaml_path: str) -> Optional[str]:
+def _find_character_reinterpretation_preview_wav(yaml_path: str) -> Optional[str]:
     ypath = Path(yaml_path)
     paired = ypath.with_suffix(".wav")
     if paired.exists():
@@ -162,19 +161,43 @@ def _run_ctag_fx_and_collect(run_dir: Path, ctag_fx_dir: str = "./ctag_fx", ctag
     }
 
 # Reuse your existing A&R-CTAG orchestrator helpers
-import AR_fx  # must be in same folder
+import AR_ctag  # must be in same folder
 
 # ------------------------------------------------------------
-# OpenAI client (same pattern as AR_fx.py)
+# OpenAI client (same pattern as AR_ctag.py)
 # ------------------------------------------------------------
 from openai import OpenAI
 
 def _client() -> OpenAI:
-    # AR_fx.py loads dotenv + OPENAI_API_KEY at import time; we follow that.
+    # AR_ctag.py loads dotenv + OPENAI_API_KEY at import time; we follow that.
     # If you prefer: export OPENAI_API_KEY in shell.
     return OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
-Mode = Literal["exploratory", "objective", "hybrid", "auto"]
+PROMPT_CONSISTENT = "prompt_consistent"
+CHARACTER_REINTERPRETATION = "character_reinterpretation"
+TRANSITIONAL_CHARACTER = "transitional_character"
+AR_CTAG_OUTPUT_ONLY = "ar_ctag_output_only"
+
+Mode = Literal["prompt_consistent", "character_reinterpretation", "transitional_character", "auto"]
+
+MODE_LABELS: Dict[str, str] = {
+    PROMPT_CONSISTENT: "Prompt-Consistent FX Mode",
+    CHARACTER_REINTERPRETATION: "Character-Reinterpretation FX Mode",
+    TRANSITIONAL_CHARACTER: "Transitional-Character FX Mode",
+    AR_CTAG_OUTPUT_ONLY: "A&R-CTAG Output Only",
+    "auto": "Auto",
+}
+
+def mode_label(mode: str) -> str:
+    return MODE_LABELS.get(mode, mode)
+
+def _router_payload(mode: str, confidence: float, tags: list[str]) -> Dict[str, Any]:
+    return {
+        "mode": mode,
+        "mode_name": mode_label(mode),
+        "confidence": confidence,
+        "tags": tags,
+    }
 
 # ------------------------------------------------------------
 # 1) Intent Router (LLM, with heuristic fallback)
@@ -183,25 +206,31 @@ ROUTER_SYS = """\
 You are an intent router for a guitar/FX tone-capture YAML generator.
 
 Classify the user request into one of:
-- exploratory: poetic/abstract, wants novelty, wants exploration/surprise
-- objective: wants accurate/fast, reproducible, direct match/emulation
-- hybrid: explicitly wants both (accurate base + creative twist)
+- prompt_consistent: Prompt-Consistent FX Mode; wants accurate/fast, reproducible, direct match/emulation
+- character_reinterpretation: Character-Reinterpretation FX Mode; poetic/abstract, wants novelty, wants exploration/surprise
+- transitional_character: Transitional-Character FX Mode; explicitly wants both (accurate base + creative twist)
 
 Return STRICT JSON:
-{"mode":"exploratory|objective|hybrid","confidence":0.0-1.0,"tags":["..."]}
+{"mode":"prompt_consistent|character_reinterpretation|transitional_character","confidence":0.0-1.0,"tags":["..."]}
 
 No prose.
 """
 
 def route_intent(prompt: str, force: Mode = "auto") -> Dict[str, Any]:
     if force != "auto":
-        return {"mode": force, "confidence": 1.0, "tags": ["forced"]}
+        return _router_payload(force, 1.0, ["forced"])
 
     # quick heuristic first (fast + offline-safe)
     p = prompt.lower()
 
-    # Objective / accuracy-seeking intent (English-only heuristics)
-    objective_keywords = [
+    def has_any(terms: list[str]) -> bool:
+        return any(
+            re.search(r"(?<![a-z0-9])" + re.escape(w.lower()) + r"(?![a-z0-9])", p)
+            for w in terms
+        )
+
+    # Prompt-consistent / accuracy-seeking intent (English/Korean heuristics)
+    prompt_consistent_keywords = [
         "accurate", "accuracy", "exact", "precise", "reproducible", "consistent",
         "match", "tone match", "match this", "replicate", "emulate", "clone", "copy",
         "capture", "amp capture", "profiling", "profile", "profiler", "tone capture",
@@ -212,19 +241,50 @@ def route_intent(prompt: str, force: Mode = "auto") -> Dict[str, Any]:
         # optional related terms (often used in the same context)
         "ir match", "impulse match",
     ]
-    if any(w in p for w in objective_keywords):
-        return {"mode": "objective", "confidence": 0.70, "tags": ["heuristic_match"]}
+    if has_any(prompt_consistent_keywords):
+        return _router_payload(PROMPT_CONSISTENT, 0.70, ["heuristic_match"])
 
-    # Exploratory / novelty-seeking intent (English-only heuristics)
-    exploratory_keywords = [
+    # Direct audio-FX / effector descriptions should behave as prompt-consistent work.
+    # These are common tone-design words, not necessarily requests for exploration.
+    prompt_consistent_audio_fx_keywords = [
+        "overdrive", "overdriven", "od", "drive", "distortion", "distorted",
+        "fuzz", "fuzzy", "crunch", "crunchy", "boost", "clean boost",
+        "compressor", "compression", "limiter", "noise gate", "gate",
+        "eq", "equalizer", "filter", "low-pass", "high-pass", "band-pass",
+        "lowpass", "highpass", "bandpass", "wah", "auto-wah",
+        "chorus", "flanger", "phaser", "tremolo", "vibrato", "rotary", "leslie",
+        "delay", "echo", "reverb", "spring reverb", "plate reverb", "shimmer",
+        "octave", "octaver", "pitch shifter", "whammy", "ring mod", "ringmod",
+        "bitcrusher", "bit crusher", "lo-fi", "saturation", "saturator",
+        "amp", "amplifier", "preamp", "cab", "cabinet", "speaker",
+        "pedal", "pedalboard", "stompbox", "effect", "effector", "fx",
+        "clean tone", "lead tone", "rhythm tone", "high gain", "mid gain",
+        "low gain", "breakup", "edge of breakup", "brown sound","fx",
+    ]
+    if has_any(prompt_consistent_audio_fx_keywords):
+        return _router_payload(PROMPT_CONSISTENT, 0.78, ["heuristic_audio_fx"])
+
+    # Character-reinterpretation / novelty-seeking intent (English-only heuristics)
+    character_reinterpretation_keywords = [
         "abstract", "dreamy", "ethereal", "atmospheric", "surreal",
         "experimental", "explore", "exploration", "novel", "unexpected",
         "weird", "strange", "bizarre", "alien", "uncanny",
         "glitch", "chaotic", "psychedelic", "avant", "avant-garde", "leftfield",
         "surprise", "wild",
     ]
-    if any(w in p for w in exploratory_keywords):
-        return {"mode": "exploratory", "confidence": 0.65, "tags": ["heuristic_explore"]}
+    if has_any(character_reinterpretation_keywords):
+        return _router_payload(CHARACTER_REINTERPRETATION, 0.65, ["heuristic_reinterpretation"])
+
+    prompt_consistent_tone_descriptors = [
+        "creamy", "cream", "chewy", "warm", "bright", "dark", "smooth",
+        "transparent", "gritty", "tight", "punchy", "glassy", "chime", "chimey",
+        "jangly", "scooped", "mid-forward", "nasal", "fizzy", "thick", "fat",
+        "round", "thin", "sharp", "mellow", "velvety", "aggressive", "vintage",
+        "modern", "bluesy", "jazzy", "metal", "rock", "clean", "tube", "valve",
+        "solid state",
+    ]
+    if has_any(prompt_consistent_tone_descriptors):
+        return _router_payload(PROMPT_CONSISTENT, 0.72, ["heuristic_tone_descriptor"])
 
     # LLM route
     try:
@@ -241,18 +301,18 @@ def route_intent(prompt: str, force: Mode = "auto") -> Dict[str, Any]:
         if not m:
             raise ValueError("router_json_not_found")
         obj = json.loads(m.group(0))
-        mode = obj.get("mode", "hybrid")
+        mode = obj.get("mode", TRANSITIONAL_CHARACTER)
         conf = float(obj.get("confidence", 0.5))
         tags = obj.get("tags", [])
-        if mode not in ("exploratory", "objective", "hybrid"):
-            mode = "hybrid"
+        if mode not in (CHARACTER_REINTERPRETATION, PROMPT_CONSISTENT, TRANSITIONAL_CHARACTER):
+            mode = TRANSITIONAL_CHARACTER
         conf = max(0.0, min(1.0, conf))
         if not isinstance(tags, list):
             tags = ["bad_tags"]
         tags = [str(t)[:32] for t in tags][:12]
-        return {"mode": mode, "confidence": conf, "tags": tags}
+        return _router_payload(mode, conf, tags)
     except Exception:
-        return {"mode": "hybrid", "confidence": 0.5, "tags": ["router_fallback"]}
+        return _router_payload(TRANSITIONAL_CHARACTER, 0.5, ["router_fallback"])
 
 
 # ------------------------------------------------------------
@@ -369,16 +429,16 @@ def write_yaml_params_only(params: Dict[str, Any], out_yaml_path: str) -> None:
 
 
 # ------------------------------------------------------------
-# 3) Objective engine: LLM -> JSON patch -> sanitized YAML -> CTAG-FX
+# 3) Prompt-Consistent FX Mode: LLM -> JSON patch -> sanitized YAML -> CTAG-FX
 # ------------------------------------------------------------
 # ----------------------------
-# Objective mode system prompt
+# Prompt-consistent mode system prompt
 # (78-parameter 1:1 mapping injected)
 # ----------------------------
 def load_param_roles_text(path: Optional[str] = None) -> str:
     """
     Loads the 78-parameter 1:1 role mapping for CaptureMode v0.2 and injects it into the
-    objective LLM system prompt, so the model does NOT guess meanings.
+    prompt-consistent LLM system prompt, so the model does NOT guess meanings.
 
     Put the file next to this script:
       CaptureMode_ParamRoles_v0.2_78params_UPDATED.txt
@@ -395,7 +455,7 @@ def load_param_roles_text(path: Optional[str] = None) -> str:
     return ""
 
 
-def build_objective_system_prompt() -> str:
+def build_prompt_consistent_system_prompt() -> str:
     mapping_text = load_param_roles_text()
 
     header = """\
@@ -443,7 +503,7 @@ Goal:
 Given the user tone request, set parameters to match it accurately and efficiently
 (stable, reproducible).
 
-Objective patching playbook:
+Prompt-consistent patching playbook:
 
 General strategy:
 - Prefer minimal, targeted patches over rewriting every parameter.
@@ -453,7 +513,7 @@ General strategy:
 
 Safety / stability heuristics:
 - Do not maximize multiple aggressive dimensions at once unless explicitly requested.
-- In objective mode, treat Drive1 as the primary character anchor and Drive2 as secondary texture/fuzz support unless the prompt explicitly asks for fuzz, gated, sputtery, broken, synth-like, or velcro behavior.
+- In Prompt-Consistent FX Mode, treat Drive1 as the primary character anchor and Drive2 as secondary texture/fuzz support unless the prompt explicitly asks for fuzz, gated, sputtery, broken, synth-like, or velcro behavior.
 - Treat Post-EQ High/Low primarily as spectral shaping stages, not as the main source of distortion.
 - Use noise only when the prompt clearly implies hiss, crackle, dust, air, texture, radio, cassette, broken-console, or lo-fi artifacts.
 - Keep modules_mod_matrix.mod close to neutral (0.5) unless a specific macro interaction is clearly useful. Prefer small deviations from 0.5 over extreme values.
@@ -502,22 +562,21 @@ Implementation note:
     return header
 
 
-# Replace your old OBJECTIVE_SYS string with this:
-OBJECTIVE_SYS = build_objective_system_prompt()
+PROMPT_CONSISTENT_SYS = build_prompt_consistent_system_prompt()
 
-def generate_objective_yaml(user_prompt: str, out_yaml_path: str) -> Dict[str, Any]:
+def generate_prompt_consistent_yaml(user_prompt: str, out_yaml_path: str) -> Dict[str, Any]:
     c = _client()
     resp = c.chat.completions.create(
         model="gpt-4o",
         messages=[
-            {"role":"system","content":OBJECTIVE_SYS},
+            {"role":"system","content":PROMPT_CONSISTENT_SYS},
             {"role":"user","content":user_prompt},
         ],
     )
     txt = resp.choices[0].message.content.strip()
     m = re.search(r"\{.*\}", txt, re.DOTALL)
     if not m:
-        raise ValueError("objective_json_not_found")
+        raise ValueError("prompt_consistent_json_not_found")
     patch = json.loads(m.group(0))
     patch_params = patch.get("params", {})
     base = default_params()
@@ -528,24 +587,24 @@ def generate_objective_yaml(user_prompt: str, out_yaml_path: str) -> Dict[str, A
 
 
 # ------------------------------------------------------------
-# 4) Exploratory engine: A&R-CTAG -> latest YAML -> CTAG-FX
+# 4) Character-Reinterpretation FX Mode: A&R-CTAG -> latest YAML -> CTAG-FX
 # ------------------------------------------------------------
 @dataclass
-class ExploratoryConfig:
+class CharacterReinterpretationConfig:
     mix_count: int = 4           # how many genes (presets) to inject
     iter_count: int = 100        # A&R-CTAG optimization iterations
     popsize: int = 100
     device: str = "cuda"         # "cpu" or "cuda"
     use_ai_prompt: bool = True   # AI optimized engine prompt vs raw user text
 
-def run_exploratory(user_prompt: str, cfg: ExploratoryConfig) -> dict:
-    """Run A&R-CTAG exploratory pipeline and return metadata."""
-    rag_prompts, ai_engine_prompt = AR_fx.get_technical_prompts(user_prompt)
+def run_character_reinterpretation(user_prompt: str, cfg: CharacterReinterpretationConfig) -> dict:
+    """Run A&R-CTAG character-reinterpretation pipeline and return metadata."""
+    rag_prompts, ai_engine_prompt = AR_ctag.get_technical_prompts(user_prompt)
     final_prompt = ai_engine_prompt if cfg.use_ai_prompt else user_prompt
 
     if cfg.mix_count > 0:
         search_queries = [user_prompt] + rag_prompts
-        best_paths = AR_fx.find_top_k_presets(
+        best_paths = AR_ctag.find_top_k_presets(
             user_prompt,
             search_queries,
             k=cfg.mix_count,
@@ -555,7 +614,7 @@ def run_exploratory(user_prompt: str, cfg: ExploratoryConfig) -> dict:
         best_paths = []
 
     cmd = [
-        "python", AR_fx.TEXT2SYNTH_SCRIPT,
+        "python", AR_ctag.TEXT2SYNTH_SCRIPT,
         f"general.prompts={_hydra_string_arg(final_prompt)}",
         f"system.device={cfg.device}",
         f"general.popsize={cfg.popsize}",
@@ -567,8 +626,8 @@ def run_exploratory(user_prompt: str, cfg: ExploratoryConfig) -> dict:
 
     subprocess.run(cmd, check=True)
 
-    latest_yaml = AR_fx.pick_latest_yaml(AR_fx.EXPERIMENT_ROOT)
-    preview_wav = _find_exploratory_preview_wav(latest_yaml)
+    latest_yaml = AR_ctag.pick_latest_yaml(AR_ctag.EXPERIMENT_ROOT)
+    preview_wav = _find_character_reinterpretation_preview_wav(latest_yaml)
     return {
         "latest_yaml": latest_yaml,
         "preview_wav": preview_wav,
@@ -600,14 +659,14 @@ def run_ctag_fx_with_yaml(yaml_path: str, ctag_fx_dir: str = "./ctag_fx", ctag_f
 
     return result
 
-def run_objective(user_prompt: str, ctag_fx_dir: str = "./ctag_fx", run_dir: Optional[Path] = None) -> dict:
+def run_prompt_consistent(user_prompt: str, ctag_fx_dir: str = "./ctag_fx", run_dir: Optional[Path] = None) -> dict:
     os.makedirs(ctag_fx_dir, exist_ok=True)
     out_yaml = os.path.join(ctag_fx_dir, "CURRENT.yaml")
-    generate_objective_yaml(user_prompt, out_yaml)
+    generate_prompt_consistent_yaml(user_prompt, out_yaml)
 
     if run_dir is not None:
         shutil.copy2(out_yaml, run_dir / "yaml" / "final_injected.yaml")
-        _write_text(run_dir / "prompts" / "objective_prompt.txt", user_prompt)
+        _write_text(run_dir / "prompts" / "prompt_consistent_prompt.txt", user_prompt)
 
     fx = _run_ctag_fx_and_collect(run_dir or Path("."), ctag_fx_dir=ctag_fx_dir, ctag_fx_script="ctag_fx.py")
     if run_dir is not None and fx.get("output_wav_path") and os.path.exists(fx["output_wav_path"]):
@@ -617,7 +676,7 @@ def run_objective(user_prompt: str, ctag_fx_dir: str = "./ctag_fx", run_dir: Opt
 
 
 # ------------------------------------------------------------
-# 6) Hybrid: objective base + exploratory spice (simple blend in param-space)
+# 6) Transitional-Character FX Mode: prompt-consistent base + character reinterpretation blend
 # ------------------------------------------------------------
 def blend_params(a: Dict[str, Any], b: Dict[str, Any], alpha: float) -> Dict[str, Any]:
     alpha = max(0.0, min(1.0, float(alpha)))
@@ -678,23 +737,23 @@ def blend_params(a: Dict[str, Any], b: Dict[str, Any], alpha: float) -> Dict[str
     return sanitize_params(out)
 
 
-def run_hybrid(user_prompt: str, exp_cfg: ExploratoryConfig, alpha: float = 0.35, ctag_fx_dir: str = "./ctag_fx",
+def run_transitional_character(user_prompt: str, char_cfg: CharacterReinterpretationConfig, alpha: float = 0.35, ctag_fx_dir: str = "./ctag_fx",
               run_dir: Optional[Path] = None) -> dict:
     os.makedirs(ctag_fx_dir, exist_ok=True)
     out_yaml = os.path.join(ctag_fx_dir, "CURRENT.yaml")
-    base = generate_objective_yaml(user_prompt, out_yaml)
+    base = generate_prompt_consistent_yaml(user_prompt, out_yaml)
 
-    # Save objective anchor YAML separately for reproducibility / hybrid alpha sweeps
+    # Save prompt-consistent anchor YAML separately for reproducibility / alpha sweeps.
     if run_dir is not None:
         try:
-            shutil.copy2(out_yaml, run_dir / "yaml" / "objective_source.yaml")
+            shutil.copy2(out_yaml, run_dir / "yaml" / "prompt_consistent_source.yaml")
         except Exception:
             pass
 
-    exp = run_exploratory(user_prompt, exp_cfg)
-    latest_yaml = exp["latest_yaml"]
+    character_run = run_character_reinterpretation(user_prompt, char_cfg)
+    latest_yaml = character_run["latest_yaml"]
 
-    # load exploratory params
+    # load character-reinterpretation params
     with open(latest_yaml, "r", encoding="utf-8", errors="ignore") as f:
         txt = f.read()
     idx = txt.find("params:")
@@ -709,34 +768,34 @@ def run_hybrid(user_prompt: str, exp_cfg: ExploratoryConfig, alpha: float = 0.35
     if run_dir is not None:
         shutil.copy2(out_yaml, run_dir / "yaml" / "final_injected.yaml")
         try:
-            shutil.copy2(latest_yaml, run_dir / "yaml" / "exploratory_source.yaml")
+            shutil.copy2(latest_yaml, run_dir / "yaml" / "character_reinterpretation_source.yaml")
         except Exception:
             pass
-        if exp.get("used_ai_prompt"):
-            _write_text(run_dir / "prompts" / "engine_prompt.txt", exp.get("final_prompt",""))
+        if character_run.get("used_ai_prompt"):
+            _write_text(run_dir / "prompts" / "engine_prompt.txt", character_run.get("final_prompt",""))
 
     fx = _run_ctag_fx_and_collect(run_dir or Path("."), ctag_fx_dir=ctag_fx_dir, ctag_fx_script="ctag_fx.py")
     if run_dir is not None and fx.get("output_wav_path") and os.path.exists(fx["output_wav_path"]):
         shutil.copy2(fx["output_wav_path"], run_dir / "audio" / "output.wav")
 
-    return {"yaml_path": out_yaml, "ctag_fx": fx, "exploratory": exp, "alpha": alpha}
+    return {"yaml_path": out_yaml, "ctag_fx": fx, "character_reinterpretation": character_run, "alpha": alpha}
 
 
 # ============================
-# Interactive runner (AR_fx style)
+# Interactive runner (AR_ctag style)
 # Replace your parse_args()/main() with this section.
 # ============================
 
-def _prompt_exploratory_settings(current_mix: int = 4, current_use_raw: bool = False,
+def _prompt_character_reinterpretation_settings(current_mix: int = 4, current_use_raw: bool = False,
                                  current_iter: Optional[int] = None) -> tuple[int, bool, int]:
     try:
         default_mix = str(current_mix)
-        k_str = input(f"\nUSER: Gene mix count? (Enter = {default_mix} / 0 = original mode): ").strip()
+        k_str = input(f"\nUSER: Gene mix count? (Enter = {default_mix} / 0 = CTAG baseline): ").strip()
         mix_count = current_mix if k_str == "" else int(k_str)
     except ValueError:
         mix_count = current_mix
 
-    print("\n[Select Prompt Mode for Exploratory Engine]")
+    print(f"\n[Select Prompt Mode for {mode_label(CHARACTER_REINTERPRETATION)}]")
     print("1. Raw Input")
     print("2. AI Optimized (recommended)")
     default_prompt_mode = "1" if current_use_raw else "2"
@@ -754,13 +813,13 @@ def _prompt_exploratory_settings(current_mix: int = 4, current_use_raw: bool = F
     return mix_count, use_raw_prompt, target_iter
 
 def interactive_main():
-    print("🎛️  CTAG-FX Platform Orchestrator (Exploratory / Objective / Hybrid)")
-    print("   - Exploratory: A&R-CTAG -> YAML -> CTAG-FX")
-    print("   - Objective  : LLM -> YAML patch -> CTAG-FX")
-    print("   - Hybrid     : Objective base + Exploratory spice -> CTAG-FX")
+    print("🎛️  CTAG-FX Platform Orchestrator")
+    print(f"   - {mode_label(PROMPT_CONSISTENT)}: LLM -> YAML patch -> CTAG-FX")
+    print(f"   - {mode_label(CHARACTER_REINTERPRETATION)}: A&R-CTAG -> YAML -> CTAG-FX")
+    print(f"   - {mode_label(TRANSITIONAL_CHARACTER)}: prompt-consistent base + character reinterpretation blend -> CTAG-FX")
     print()
 
-    # 1) User tone description (same vibe as AR_fx.py)
+    # 1) User tone description (same vibe as AR_ctag.py)
     user_input = input("USER: Please describe the sound you want: ").strip()
     if not user_input:
         print("⚠️ Empty input. Aborting.")
@@ -770,19 +829,24 @@ def interactive_main():
     _write_text(run_dir / "prompts" / "user_prompt.txt", user_input)
 
     # 2) Select routing mode
-    print("\n[Select Mode]")
+    print("\n[Select FX Mode]")
     print("1. Auto (router decides)")
-    print("2. Objective (direct LLM -> CTAG-FX)")
-    print("3. Exploratory (A&R-CTAG -> CTAG-FX)")
-    print("4. Hybrid (objective + exploratory blend)")
+    print(f"2. {mode_label(PROMPT_CONSISTENT)} (direct LLM -> CTAG-FX)")
+    print(f"3. {mode_label(CHARACTER_REINTERPRETATION)} (A&R-CTAG -> CTAG-FX)")
+    print(f"4. {mode_label(TRANSITIONAL_CHARACTER)} (blend)")
+    print(f"5. {mode_label(AR_CTAG_OUTPUT_ONLY)}")
     sel = input("Select (Enter = 1): ").strip()
 
+    ar_ctag_output_only = False
     if sel == "2":
-        mode = "objective"
+        mode = PROMPT_CONSISTENT
     elif sel == "3":
-        mode = "exploratory"
+        mode = CHARACTER_REINTERPRETATION
     elif sel == "4":
-        mode = "hybrid"
+        mode = TRANSITIONAL_CHARACTER
+    elif sel == "5":
+        mode = CHARACTER_REINTERPRETATION
+        ar_ctag_output_only = True
     else:
         mode = "auto"
 
@@ -790,32 +854,32 @@ def interactive_main():
     print("\n[Router] analyzing intent...")
     routed = route_intent(user_input, force=mode)
     final_mode = routed["mode"]
-    print(f"[Router] mode={final_mode} conf={routed.get('confidence')} tags={routed.get('tags')}")
+    print(f"[Router] mode={mode_label(final_mode)} ({final_mode}) conf={routed.get('confidence')} tags={routed.get('tags')}")
     _write_json(run_dir / "prompts" / "router_result.json", routed)
 
-    # 4) Ask exploratory knobs ONLY if needed
+    # 4) Ask character-reinterpretation knobs ONLY if needed
     mix_count = 4
     target_iter = 100
     use_raw_prompt = False
 
-    if final_mode in ("exploratory", "hybrid"):
-        mix_count, use_raw_prompt, target_iter = _prompt_exploratory_settings(
+    if final_mode in (CHARACTER_REINTERPRETATION, TRANSITIONAL_CHARACTER):
+        mix_count, use_raw_prompt, target_iter = _prompt_character_reinterpretation_settings(
             current_mix=4,
             current_use_raw=False,
             current_iter=None,
         )
 
-    # (hybrid alpha prompt stays only for hybrid)
+    # Transitional blend alpha prompt stays only for the transitional-character mode.
     alpha = 0.35
-    if final_mode == "hybrid":
+    if final_mode == TRANSITIONAL_CHARACTER:
         try:
-            a_str = input("\nUSER: Hybrid alpha (exploratory weight, 0..1). Enter=0.35: ").strip()
+            a_str = input("\nUSER: Transitional alpha (character-reinterpretation weight, 0..1). Enter=0.35: ").strip()
             alpha = 0.35 if a_str == "" else float(a_str)
         except ValueError:
             alpha = 0.35
 
     # 5) Route + run
-    exp_cfg = ExploratoryConfig(
+    char_cfg = CharacterReinterpretationConfig(
         mix_count=mix_count,
         iter_count=target_iter,
         popsize=100,
@@ -824,35 +888,77 @@ def interactive_main():
     )
 
     # 6) Execute pipeline
-    if final_mode == "objective":
-        print("\n[Run] Objective: LLM -> YAML patch -> CTAG-FX")
-        obj = run_objective(user_input, ctag_fx_dir="./ctag_fx", run_dir=run_dir)
+    if final_mode == PROMPT_CONSISTENT:
+        print(f"\n[Run] {mode_label(PROMPT_CONSISTENT)}: LLM -> YAML patch -> CTAG-FX")
+        prompt_run = run_prompt_consistent(user_input, ctag_fx_dir="./ctag_fx", run_dir=run_dir)
         repro = _build_repro_cmds(run_dir.name, ctag_fx_dir="./ctag_fx", ctag_fx_script="ctag_fx.py")
         manifest = {
             "run_id": run_dir.name,
-            "mode": "objective",
+            "mode": PROMPT_CONSISTENT,
+            "mode_name": mode_label(PROMPT_CONSISTENT),
             "router": routed,
             "user_prompt": user_input,
-            "objective": {"used_objective": True},
-            "ctag_fx": obj["ctag_fx"],
+            "prompt_consistent": {"used_prompt_consistent": True},
+            "ctag_fx": prompt_run["ctag_fx"],
             "repro_cmds": repro,
         }
         _write_json(run_dir / "manifest.json", manifest)
-        print("[OK] objective YAML:", obj["yaml_path"])
+        print("[OK] prompt-consistent YAML:", prompt_run["yaml_path"])
         print("[RUN] saved to:", str(run_dir))
         return
 
-    if final_mode == "exploratory":
-        print("\n[Run] Exploratory: A&R-CTAG -> YAML -> CTAG-FX")
-        exp_attempts = 0
+    if ar_ctag_output_only:
+        print(f"\n[Run] {mode_label(AR_CTAG_OUTPUT_ONLY)}")
+        char_run = run_character_reinterpretation(user_input, char_cfg)
+        preview_wav = char_run.get("preview_wav")
+
+        if char_run.get("used_ai_prompt"):
+            _write_text(run_dir / "prompts" / "engine_prompt.txt", char_run.get("final_prompt", ""))
+        try:
+            shutil.copy2(char_run["latest_yaml"], run_dir / "yaml" / "character_reinterpretation_source.yaml")
+        except Exception:
+            pass
+        if preview_wav and os.path.exists(preview_wav):
+            try:
+                shutil.copy2(preview_wav, run_dir / "audio" / "character_reinterpretation_output.wav")
+            except Exception:
+                pass
+
+        manifest = {
+            "run_id": run_dir.name,
+            "mode": AR_CTAG_OUTPUT_ONLY,
+            "mode_name": mode_label(AR_CTAG_OUTPUT_ONLY),
+            "router": routed,
+            "user_prompt": user_input,
+            "character_reinterpretation": {
+                "mix_count": mix_count,
+                "iter": target_iter,
+                "use_ai_prompt": (not use_raw_prompt),
+                "top_k_preset_paths": char_run.get("best_paths", []),
+                "latest_yaml": char_run.get("latest_yaml"),
+                "preview_wav": preview_wav,
+                "text2synth_cmd": char_run.get("text2synth_cmd"),
+            },
+            "ctag_fx": {"skipped": True, "reason": AR_CTAG_OUTPUT_ONLY},
+        }
+        _write_json(run_dir / "manifest.json", manifest)
+        print("[OK] A&R-CTAG YAML:", char_run["latest_yaml"])
+        if preview_wav:
+            print("[OK] A&R-CTAG audio:", preview_wav)
+        print("[RUN] saved to:", str(run_dir))
+        return
+
+    if final_mode == CHARACTER_REINTERPRETATION:
+        print(f"\n[Run] {mode_label(CHARACTER_REINTERPRETATION)}: A&R-CTAG -> YAML -> CTAG-FX")
+        char_attempts = 0
         preview_play_cmd = None
         while True:
-            exp_attempts += 1
-            print(f"[Exploratory] attempt {exp_attempts}: generating preview audio...")
-            exp = run_exploratory(user_input, exp_cfg)
-            preview_wav = exp.get("preview_wav")
+            char_attempts += 1
+            print(f"[{mode_label(CHARACTER_REINTERPRETATION)}] attempt {char_attempts}: generating preview audio...")
+            char_run = run_character_reinterpretation(user_input, char_cfg)
+            preview_wav = char_run.get("preview_wav")
             if preview_wav and os.path.exists(preview_wav):
-                preview_name = f"exploratory_preview_attempt_{exp_attempts:02d}.wav"
+                preview_name = f"character_reinterpretation_preview_attempt_{char_attempts:02d}.wav"
                 shutil.copy2(preview_wav, run_dir / "audio" / preview_name)
                 print(f"[Preview] listen to: {preview_wav}")
                 print(f"[Preview] copied to: {run_dir / 'audio' / preview_name}")
@@ -862,13 +968,13 @@ def interactive_main():
                 else:
                     print("[Preview] no supported terminal audio player found; listen using the saved wav path above.")
             else:
-                print("[Preview] exploratory audio path not found automatically; you can still inspect the latest experiment output.")
+                print("[Preview] character-reinterpretation audio path not found automatically; you can still inspect the latest experiment output.")
                 preview_play_cmd = None
             rerun_requested = False
             abort_requested = False
             setup_requested = False
             while True:
-                review = input("\nUSER: Preview okay? Enter=accept / p=play again / r=rerun exploratory / s=setup again / q=abort: ").strip().lower()
+                review = input("\nUSER: Preview okay? Enter=accept / p=play again / r=rerun A&R-CTAG / s=setup again / q=abort: ").strip().lower()
                 if review in ("", "y", "yes", "ok", "accept"):
                     break
                 if review in ("p", "play"):
@@ -892,89 +998,91 @@ def interactive_main():
                     break
                 print("[Preview] please press Enter to accept, p to replay, r to rerun, s to change settings, or q to abort.")
             if setup_requested:
-                mix_count, use_raw_prompt, target_iter = _prompt_exploratory_settings(
+                mix_count, use_raw_prompt, target_iter = _prompt_character_reinterpretation_settings(
                     current_mix=mix_count,
                     current_use_raw=use_raw_prompt,
                     current_iter=target_iter,
                 )
-                exp_cfg = ExploratoryConfig(
+                char_cfg = CharacterReinterpretationConfig(
                     mix_count=mix_count,
                     iter_count=target_iter,
                     popsize=100,
                     device="cuda",
                     use_ai_prompt=(not use_raw_prompt),
                 )
-                print("[Exploratory] settings updated. Rerunning with the new setup...")
+                print(f"[{mode_label(CHARACTER_REINTERPRETATION)}] settings updated. Rerunning with the new setup...")
                 continue
             if rerun_requested:
-                print("[Exploratory] rerunning from the same prompt and settings...")
+                print(f"[{mode_label(CHARACTER_REINTERPRETATION)}] rerunning from the same prompt and settings...")
                 continue
             if abort_requested:
-                print("[Stop] exploratory run aborted before CTAG-FX handoff.")
+                print("[Stop] A&R-CTAG run aborted before CTAG-FX handoff.")
                 return
             if review in ("", "y", "yes", "ok", "accept"):
                 break
-        if exp.get("used_ai_prompt"):
-            _write_text(run_dir / "prompts" / "engine_prompt.txt", exp.get("final_prompt", ""))
+        if char_run.get("used_ai_prompt"):
+            _write_text(run_dir / "prompts" / "engine_prompt.txt", char_run.get("final_prompt", ""))
         try:
-            shutil.copy2(exp["latest_yaml"], run_dir / "yaml" / "exploratory_source.yaml")
+            shutil.copy2(char_run["latest_yaml"], run_dir / "yaml" / "character_reinterpretation_source.yaml")
         except Exception:
             pass
-        if exp.get("preview_wav") and os.path.exists(exp["preview_wav"]):
+        if char_run.get("preview_wav") and os.path.exists(char_run["preview_wav"]):
             try:
-                shutil.copy2(exp["preview_wav"], run_dir / "audio" / "exploratory_preview_accepted.wav")
+                shutil.copy2(char_run["preview_wav"], run_dir / "audio" / "character_reinterpretation_preview_accepted.wav")
             except Exception:
                 pass
-        fx = run_ctag_fx_with_yaml(exp["latest_yaml"], ctag_fx_dir="./ctag_fx", run_dir=run_dir)
+        fx = run_ctag_fx_with_yaml(char_run["latest_yaml"], ctag_fx_dir="./ctag_fx", run_dir=run_dir)
         repro = _build_repro_cmds(run_dir.name, ctag_fx_dir="./ctag_fx", ctag_fx_script="ctag_fx.py")
-        repro["explore_deterministic"] = exp.get("text2synth_cmd")
+        repro["character_reinterpretation_deterministic"] = char_run.get("text2synth_cmd")
         manifest = {
             "run_id": run_dir.name,
-            "mode": "exploratory",
+            "mode": CHARACTER_REINTERPRETATION,
+            "mode_name": mode_label(CHARACTER_REINTERPRETATION),
             "router": routed,
             "user_prompt": user_input,
-            "exploratory": {
-                "attempts": exp_attempts,
+            "character_reinterpretation": {
+                "attempts": char_attempts,
                 "mix_count": mix_count,
                 "iter": target_iter,
                 "use_ai_prompt": (not use_raw_prompt),
-                "top_k_preset_paths": exp.get("best_paths", []),
-                "preview_wav": exp.get("preview_wav"),
+                "top_k_preset_paths": char_run.get("best_paths", []),
+                "preview_wav": char_run.get("preview_wav"),
                 "preview_player_cmd": preview_play_cmd,
-                "text2synth_cmd": exp.get("text2synth_cmd"),
+                "text2synth_cmd": char_run.get("text2synth_cmd"),
             },
             "ctag_fx": fx,
             "repro_cmds": repro,
         }
         _write_json(run_dir / "manifest.json", manifest)
-        print("[OK] exploratory YAML:", exp["latest_yaml"])
+        print("[OK] character-reinterpretation YAML:", char_run["latest_yaml"])
         print("[RUN] saved to:", str(run_dir))
         return
 
-    # hybrid (including router->hybrid)
-    print("\n[Run] Hybrid: Objective base + Exploratory spice -> CTAG-FX")
-    hy = run_hybrid(user_input, exp_cfg, alpha=alpha, ctag_fx_dir="./ctag_fx", run_dir=run_dir)
+    # Transitional-character mode
+    print(f"\n[Run] {mode_label(TRANSITIONAL_CHARACTER)}: prompt-consistent base + character reinterpretation blend -> CTAG-FX")
+    transition_run = run_transitional_character(user_input, char_cfg, alpha=alpha, ctag_fx_dir="./ctag_fx", run_dir=run_dir)
     repro = _build_repro_cmds(run_dir.name, ctag_fx_dir="./ctag_fx", ctag_fx_script="ctag_fx.py")
-    if hy.get("exploratory"):
-        repro["explore_deterministic"] = hy["exploratory"].get("text2synth_cmd")
+    if transition_run.get("character_reinterpretation"):
+        repro["character_reinterpretation_deterministic"] = transition_run["character_reinterpretation"].get("text2synth_cmd")
     manifest = {
         "run_id": run_dir.name,
-        "mode": "hybrid",
+        "mode": TRANSITIONAL_CHARACTER,
+        "mode_name": mode_label(TRANSITIONAL_CHARACTER),
         "router": routed,
         "user_prompt": user_input,
-        "hybrid": {"alpha": alpha},
-        "exploratory": {
+        "transitional_character": {"alpha": alpha, "mode_name": mode_label(TRANSITIONAL_CHARACTER)},
+        "character_reinterpretation": {
             "mix_count": mix_count,
             "iter": target_iter,
             "use_ai_prompt": (not use_raw_prompt),
-            "top_k_preset_paths": hy.get("exploratory", {}).get("best_paths", []),
-            "text2synth_cmd": hy.get("exploratory", {}).get("text2synth_cmd"),
+            "top_k_preset_paths": transition_run.get("character_reinterpretation", {}).get("best_paths", []),
+            "text2synth_cmd": transition_run.get("character_reinterpretation", {}).get("text2synth_cmd"),
         },
-        "ctag_fx": hy.get("ctag_fx"),
+        "ctag_fx": transition_run.get("ctag_fx"),
         "repro_cmds": repro,
     }
     _write_json(run_dir / "manifest.json", manifest)
-    print("[OK] hybrid YAML:", hy["yaml_path"])
+    print("[OK] transitional-character YAML:", transition_run["yaml_path"])
     print("[RUN] saved to:", str(run_dir))
 
 

@@ -45,6 +45,29 @@ def apply_output_volume_db(x: np.ndarray, volume_db: float = 0.0) -> np.ndarray:
     gain = 10.0 ** (volume_db / 20.0)
     return (x * gain).astype(np.float32)
 
+def normalize_to_target_rms(
+    x: np.ndarray,
+    target_dbfs: float,
+    ceiling_dbfs: float,
+    label: str,
+) -> tuple[np.ndarray, float]:
+    x = np.asarray(x, dtype=np.float32)
+    current_dbfs = rms_dbfs(x)
+    gain_db = float(target_dbfs) - current_dbfs
+
+    peak_dbfs = _dbfs(_peak(x))
+    safe_gain_db = float(ceiling_dbfs) - peak_dbfs
+    gain_db = min(gain_db, safe_gain_db)
+
+    y = apply_output_volume_db(x, volume_db=gain_db)
+    if CTAG_DIAG:
+        print(
+            f"[DIAG] {label:>10} | target={target_dbfs:+6.2f} dBFS | "
+            f"in={current_dbfs:+6.2f} dBFS | gain={gain_db:+6.2f} dB | "
+            f"out={rms_dbfs(y):+6.2f} dBFS | peak={_dbfs(_peak(y)):+6.2f} dBFS"
+        )
+    return y.astype(np.float32), gain_db
+
 # =========================================================
 # Gain-range scaling knobs (capture-friendly headroom)
 # - These scale the *mapping ranges* (in dB) without changing the 0..1 parameter meanings.
@@ -59,11 +82,17 @@ POST_TONE_SCALE = float(os.getenv("CTAG_POST_TONE_SCALE", "0.60"))      # post-E
 POST_DRIVE_SCALE = float(os.getenv("CTAG_POST_DRIVE_SCALE", "0.35"))    # post 'drive-into' / saturation drive
 EXPLORE_BOOST = max(0.0, min(1.0, float(os.getenv("CTAG_EXPLORE_BOOST", "0.5"))))
 
+# Output-only RMS loudness normalization. Input level is intentionally untouched
+# because it changes nonlinear drive/fuzz response and therefore the preset tone.
+LOUDNORM_OUTPUT = os.getenv("CTAG_LOUDNORM_OUTPUT", "1") != "0"
+OUTPUT_TARGET_RMS_DBFS = float(os.getenv("CTAG_OUTPUT_TARGET_RMS_DBFS", "-14.5"))
+LOUDNORM_CEILING_DBFS = float(os.getenv("CTAG_LOUDNORM_CEILING_DBFS", "-1.0"))
+
 
 # ============================================================
 # Config
 # ============================================================
-INPUT_WAV = "input.wav" #"input.wav" #"TonexDI_RAW.wav"
+INPUT_WAV =  "input.wav" #Insert your Audio Input file
 OUTPUT_DIR = "outputs"
 TARGET_SR = 48000
 OVERSAMPLE = 4  # 1, 2, or 4 recommended
@@ -266,7 +295,7 @@ def load_wav_mono(path, target_sr=48000):
 
 def write_wav(path, audio, sr):
     audio = np.asarray(audio, dtype=np.float32)
-    sf.write(path, audio, sr)
+    sf.write(path, audio, sr, subtype="PCM_24")
 
 
 # ============================================================
@@ -734,7 +763,7 @@ def map_params_capture_v02(params: dict):
 # ============================================================
 def process_audio_capture_v02(x, sr, fx):
     # Input trim
-    x_raw = x.astype(np.float32)
+    x = x.astype(np.float32)
     x = x * db_to_gain(fx["in_trim_db"])
     x = x.astype(np.float32)
 
@@ -876,19 +905,14 @@ def process_audio_capture_v02(x, sr, fx):
         gr_db = _dbfs(post/max(pre,1e-12))
         print(f"[DIAG] limiterGR  | peak ratio={post/max(pre,1e-12):.3f} ({gr_db:+.2f} dB)")
 
-    # after final limiter (post_lim)
-    in_db  = rms_dbfs(x_raw)
-    out_db = rms_dbfs(y_mix)
-
-    TARGET_DELTA_DB = 1.0
-    CAPTURE_SAFE_CEILING_DB = -1.0
-
-    target_gain_db = in_db - out_db + TARGET_DELTA_DB
-    peak_now_dbfs = _dbfs(_peak(y_mix))
-    safe_gain_db = CAPTURE_SAFE_CEILING_DB - peak_now_dbfs
-    g_db = min(target_gain_db, safe_gain_db)
-
-    y_mix = apply_output_volume_db(y_mix, volume_db=g_db)
+    # Final output-only loudness normalization.
+    if LOUDNORM_OUTPUT:
+        y_mix, _ = normalize_to_target_rms(
+            y_mix,
+            target_dbfs=OUTPUT_TARGET_RMS_DBFS,
+            ceiling_dbfs=LOUDNORM_CEILING_DBFS,
+            label="out_norm",
+        )
 
     return y_mix.astype(np.float32)
 
@@ -949,6 +973,7 @@ def main():
 
     print(f"[OK] Wrote: {out_path}")
     print(f"[INFO] Input RMS: {rms(x):.6f} | Output RMS: {rms(y):.6f}")
+    print(f"[INFO] Input RMS dBFS: {rms_dbfs(x):+.2f} | Output RMS dBFS: {rms_dbfs(y):+.2f}")
 
 
 if __name__ == "__main__":

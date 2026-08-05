@@ -431,7 +431,8 @@ def main(cfg: Config) -> None:
             soundfile.write(
                 audio_outpath,
                 np.asarray(audio_best.squeeze()),
-                int(synth.sample_rate)
+                int(synth.sample_rate),
+                subtype="PCM_24",
             )
 
             synthax.io.write_synthspec(
@@ -482,7 +483,7 @@ def evaluate(
     similarity = audio_embeddings @ prompt.T
     similarity_jax = jnp.asarray(similarity.cpu())
 
-    # Return the similarity score, as evosax minimizes the objective function
+    # Return the similarity score, as evosax minimizes the loss function
     return -similarity_jax.squeeze()
 
 if __name__ == "__main__":
