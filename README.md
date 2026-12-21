@@ -103,14 +103,6 @@ We use [Hydra](https://hydra.cc/) to configure `ctag`. The configuration can be 
 
 The configs define all the parameters (e.g. strategy algorithm, synthesizer, iterations, prompts). By default, these are the ones used for the paper. You can choose the `model` according to the downloaded CLAP `checkpoints`, an `evosax` strategy available in the configuration, a `synth` architecture and a `synthconfig`. This is also where you choose the `prompts`, the `duration` of the sounds, the number of `iterations`, the `popsize` (population size), the number of independent runs per prompt `n_runs` (not to confuse with the iterations), and the initial random `seed`.
 
-### Hyperparameters
-
-The requirements already pin `ax-platform==0.2.8`. To run a hyperparameter sweep, use the Hydra multirun flag from `ctag/`.
-
-```bash
-python text2synth.py --multirun
-```
-
 ## Upstream Citations
 
 Please cite the original CTAG paper when referring to the underlying synthesis method.
