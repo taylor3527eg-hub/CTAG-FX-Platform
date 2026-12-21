@@ -619,9 +619,19 @@ class CharacterReinterpretationConfig:
     device: str = "cuda"         # "cpu" or "cuda"
     use_ai_prompt: bool = True   # AI optimized engine prompt vs raw user text
 
-def run_character_reinterpretation(user_prompt: str, cfg: CharacterReinterpretationConfig) -> dict:
+TechnicalPrompts = tuple[list[str], str]
+
+
+def run_character_reinterpretation(
+    user_prompt: str,
+    cfg: CharacterReinterpretationConfig,
+    *,
+    technical_prompts: Optional[TechnicalPrompts] = None,
+) -> dict:
     """Run A&R-CTAG character-reinterpretation pipeline and return metadata."""
-    rag_prompts, ai_engine_prompt = AR_ctag.get_technical_prompts(user_prompt)
+    if technical_prompts is None:
+        technical_prompts = AR_ctag.get_technical_prompts(user_prompt)
+    rag_prompts, ai_engine_prompt = technical_prompts
     final_prompt = ai_engine_prompt if cfg.use_ai_prompt else user_prompt
 
     if cfg.mix_count > 0:
@@ -759,8 +769,15 @@ def blend_params(a: Dict[str, Any], b: Dict[str, Any], alpha: float) -> Dict[str
     return sanitize_params(out)
 
 
-def run_transitional_character(user_prompt: str, char_cfg: CharacterReinterpretationConfig, alpha: float = 0.35, ctag_fx_dir: str = "./ctag_fx",
-              run_dir: Optional[Path] = None) -> dict:
+def run_transitional_character(
+    user_prompt: str,
+    char_cfg: CharacterReinterpretationConfig,
+    alpha: float = 0.35,
+    ctag_fx_dir: str = "./ctag_fx",
+    run_dir: Optional[Path] = None,
+    *,
+    technical_prompts: Optional[TechnicalPrompts] = None,
+) -> dict:
     os.makedirs(ctag_fx_dir, exist_ok=True)
     out_yaml = os.path.join(ctag_fx_dir, "CURRENT.yaml")
     base = generate_prompt_consistent_yaml(user_prompt, out_yaml)
@@ -772,7 +789,7 @@ def run_transitional_character(user_prompt: str, char_cfg: CharacterReinterpreta
         except Exception:
             pass
 
-    character_run = run_character_reinterpretation(user_prompt, char_cfg)
+    character_run = run_character_reinterpretation(user_prompt, char_cfg, technical_prompts=technical_prompts)
     latest_yaml = character_run["latest_yaml"]
 
     # load character-reinterpretation params
@@ -808,14 +825,27 @@ def run_transitional_character(user_prompt: str, char_cfg: CharacterReinterpreta
 # Replace your parse_args()/main() with this section.
 # ============================
 
-def _prompt_character_reinterpretation_settings(current_mix: int = 4, current_use_raw: bool = False,
-                                 current_iter: Optional[int] = None) -> tuple[int, bool, int]:
+def _prompt_character_reinterpretation_settings(
+    user_prompt: str,
+    current_mix: int = 4,
+    current_use_raw: bool = False,
+    current_iter: Optional[int] = None,
+) -> tuple[int, bool, int, TechnicalPrompts]:
     try:
         default_mix = str(current_mix)
         k_str = input(f"\nUSER: Gene mix count? (Enter = {default_mix} / 0 = CTAG baseline): ").strip()
         mix_count = current_mix if k_str == "" else int(k_str)
     except ValueError:
         mix_count = current_mix
+
+    print("\n[AI Prompt] Interpreting the sound description for CLAP...", flush=True)
+    technical_prompts = AR_ctag.get_technical_prompts(user_prompt)
+    _, ai_engine_prompt = technical_prompts
+    print(f"   🔹 User Input: '{user_prompt}'")
+    if ai_engine_prompt == user_prompt:
+        print("   🔹 CLAP Prompt: using the original input.")
+    else:
+        print(f"   🔹 AI Optimized Prompt: '{ai_engine_prompt}'")
 
     print(f"\n[Select Prompt Mode for {mode_label(CHARACTER_REINTERPRETATION)}]")
     print("1. Raw Input")
@@ -832,7 +862,7 @@ def _prompt_character_reinterpretation_settings(current_mix: int = 4, current_us
     except ValueError:
         target_iter = default_iter
 
-    return mix_count, use_raw_prompt, target_iter
+    return mix_count, use_raw_prompt, target_iter, technical_prompts
 
 def interactive_main():
     print("🎛️  CTAG-FX Platform Orchestrator")
@@ -883,9 +913,11 @@ def interactive_main():
     mix_count = 4
     target_iter = 100
     use_raw_prompt = False
+    technical_prompts = None
 
     if final_mode in (CHARACTER_REINTERPRETATION, TRANSITIONAL_CHARACTER):
-        mix_count, use_raw_prompt, target_iter = _prompt_character_reinterpretation_settings(
+        mix_count, use_raw_prompt, target_iter, technical_prompts = _prompt_character_reinterpretation_settings(
+            user_input,
             current_mix=4,
             current_use_raw=False,
             current_iter=None,
@@ -931,7 +963,7 @@ def interactive_main():
 
     if ar_ctag_output_only:
         print(f"\n[Run] {mode_label(AR_CTAG_OUTPUT_ONLY)}")
-        char_run = run_character_reinterpretation(user_input, char_cfg)
+        char_run = run_character_reinterpretation(user_input, char_cfg, technical_prompts=technical_prompts)
         preview_wav = char_run.get("preview_wav")
 
         if char_run.get("used_ai_prompt"):
@@ -977,7 +1009,7 @@ def interactive_main():
         while True:
             char_attempts += 1
             print(f"[{mode_label(CHARACTER_REINTERPRETATION)}] attempt {char_attempts}: generating preview audio...")
-            char_run = run_character_reinterpretation(user_input, char_cfg)
+            char_run = run_character_reinterpretation(user_input, char_cfg, technical_prompts=technical_prompts)
             preview_wav = char_run.get("preview_wav")
             if preview_wav and os.path.exists(preview_wav):
                 preview_name = f"character_reinterpretation_preview_attempt_{char_attempts:02d}.wav"
@@ -1020,7 +1052,8 @@ def interactive_main():
                     break
                 print("[Preview] please press Enter to accept, p to replay, r to rerun, s to change settings, or q to abort.")
             if setup_requested:
-                mix_count, use_raw_prompt, target_iter = _prompt_character_reinterpretation_settings(
+                mix_count, use_raw_prompt, target_iter, technical_prompts = _prompt_character_reinterpretation_settings(
+                    user_input,
                     current_mix=mix_count,
                     current_use_raw=use_raw_prompt,
                     current_iter=target_iter,
@@ -1036,6 +1069,7 @@ def interactive_main():
                 continue
             if rerun_requested:
                 print(f"[{mode_label(CHARACTER_REINTERPRETATION)}] rerunning from the same prompt and settings...")
+                technical_prompts = None
                 continue
             if abort_requested:
                 print("[Stop] A&R-CTAG run aborted before CTAG-FX handoff.")
@@ -1082,7 +1116,14 @@ def interactive_main():
 
     # Transitional-character mode
     print(f"\n[Run] {mode_label(TRANSITIONAL_CHARACTER)}: prompt-consistent base + character reinterpretation blend -> CTAG-FX")
-    transition_run = run_transitional_character(user_input, char_cfg, alpha=alpha, ctag_fx_dir="./ctag_fx", run_dir=run_dir)
+    transition_run = run_transitional_character(
+        user_input,
+        char_cfg,
+        alpha=alpha,
+        ctag_fx_dir="./ctag_fx",
+        run_dir=run_dir,
+        technical_prompts=technical_prompts,
+    )
     repro = _build_repro_cmds(run_dir.name, ctag_fx_dir="./ctag_fx", ctag_fx_script="ctag_fx.py")
     if transition_run.get("character_reinterpretation"):
         repro["character_reinterpretation_deterministic"] = transition_run["character_reinterpretation"].get("text2synth_cmd")
