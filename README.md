@@ -1,19 +1,15 @@
-# Creative Text-to-Audio Generation via Synthesizer Programming (CTAG)
-
-<a href="https://github.com/PapayaResearch/ctag/blob/main/media/logo.png"><img src="https://github.com/PapayaResearch/ctag/blob/main/media/logo.png?raw=true" width="200" align="right" /></a>
+# CTAG-FX Platform
 
 ![Python version](https://img.shields.io/badge/python-3.11.14-blue)
-![Package version](https://img.shields.io/badge/version-0.1.0-green)
-![GitHub license](https://img.shields.io/github/license/PapayaResearch/ctag)
-[![Website](https://img.shields.io/badge/website-CTAG-red)](https://ctag.media.mit.edu/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Code for the **ICML 2024** paper **[Creative Text-to-Audio Generation via Synthesizer Programming](https://arxiv.org/abs/2406.00294)**. CTAG is a method for generating sounds from text prompts by using a virtual modular synthesizer. CTAG depends on [SynthAX](https://github.com/PapayaResearch/synthax), a fast modular synthesizer in JAX.
+CTAG-FX Platform turns text descriptions into effect presets and renders them on a dry audio recording. It provides three workflows for generating a preset from a prompt, exploring variations with CLAP-ranked presets, and blending the two approaches.
 
-You can hear many examples on the [website](https://ctag.media.mit.edu/). The code to obtain the results from the paper will be found in a different [repository](https://github.com/PapayaResearch/ctag-experiments) (coming soon).
+The synthesis engine builds on CTAG by Manuel Cherep, Nikhil Singh, and Jessica Shand, presented at ICML 2024. SynthAX provides the modular synthesizer in JAX. [Original CTAG repository](https://github.com/PapayaResearch/ctag) · [CTAG paper](https://arxiv.org/abs/2406.00294) · [SynthAX](https://github.com/PapayaResearch/synthax)
 
 ## Installation
 
-This A&R-CTAG checkout uses Python 3.11.14 and pinned packages for Ubuntu 24.04 on Linux x86_64. The setup follows the original CTAG flow of creating a Conda environment, installing Python packages, and downloading a CLAP checkpoint. [Original CTAG installation](https://github.com/PapayaResearch/ctag#installation)
+This CTAG-FX setup uses Python 3.11.14 and pinned packages for Ubuntu 24.04 on Linux x86_64. The setup follows the original CTAG flow of creating a Conda environment, installing Python packages, and downloading a CLAP checkpoint. [Original CTAG installation](https://github.com/PapayaResearch/ctag#installation)
 
 ### 1. Create the Conda environment
 
@@ -123,9 +119,9 @@ The requirements already pin `ax-platform==0.2.8`. To run a hyperparameter sweep
 python text2synth.py --multirun
 ```
 
-## Acknowledgements & Citing
+## Upstream Citations
 
-If you use `ctag` in your research, please cite the following paper:
+Please cite the original CTAG paper when referring to the underlying synthesis method.
 ```bibtex
 @inproceedings{cherep2024creative,
   title={Creative Text-to-Audio Generation via Synthesizer Programming},
@@ -135,7 +131,7 @@ If you use `ctag` in your research, please cite the following paper:
 }
 ```
 
-For the synthesizer component itself, please cite [SynthAX](https://github.com/PapayaResearch/synthax):
+For the synthesizer component, please cite SynthAX.
 ```bibtex
 @conference{cherep2023synthax,
   title = {SynthAX: A Fast Modular Synthesizer in JAX},
@@ -146,5 +142,3 @@ For the synthesizer component itself, please cite [SynthAX](https://github.com/P
   url = {http://www.aes.org/e-lib/browse.cfm?elib=22261}
 }
 ```
-
-We acknowledge partial financial support by Fulbright Spain. We also acknowledge the MIT SuperCloud and Lincoln Laboratory Supercomputing Center for providing HPC resources that have contributed to the research results reported within these papers.
