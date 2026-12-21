@@ -22,6 +22,8 @@ conda run --no-capture-output -n ar_ctag_repro python -m pip install -r requirem
 
 The base installation runs the synthesis engine on CPU. It pins JAX `0.4.23`, the PyTorch `2.0.0` wheel and its CUDA 11.7 libraries, and the A&R retrieval packages. PyPI emits a yanked-release warning for the tested `flax==0.7.1` pin. [Base requirements](requirements.txt)
 
+Keep `huggingface-hub==0.19.4` with `sentence-transformers==2.2.2`. This Sentence Transformers version imports `cached_download`, which Hugging Face Hub removed in `0.26.0`. [Hugging Face Hub 0.26.0 release notes](https://github.com/huggingface/huggingface_hub/releases/tag/v0.26.0)
+
 ### 2. Add JAX CUDA 12 support (NVIDIA GPU only)
 
 For GPU runs, first check that `nvidia-smi` lists your GPU. Then install the JAX CUDA 12 plugin and NVIDIA libraries into the same environment. [CUDA 12 requirements](requirements-cuda12.txt)
@@ -94,17 +96,7 @@ cd ctag
 python ctagfx_platform.py
 ```
 
-### Run A&R-CTAG directly
-
-The standalone A&R entry point uses CUDA. A&R-CTAG downloads `all-MiniLM-L6-v2` on first use when the model is missing from the cache. From `ctag/`, with the GPU setup complete, run the entry point.
-
-```bash
-python AR_ctag.py
-```
-
-Add `--run-ctag-fx` to also render the generated preset through CTAG-FX.
-
-Keep `huggingface-hub==0.19.4` with `sentence-transformers==2.2.2`. This Sentence Transformers version imports `cached_download`, which Hugging Face Hub removed in `0.26.0`. [Hugging Face Hub 0.26.0 release notes](https://github.com/huggingface/huggingface_hub/releases/tag/v0.26.0)
+Enter a sound description, then choose a mode. The [usage guide](USAGE.md) covers the modes, preview controls, and how to reuse a saved preset.
 
 ## Configuration
 We use [Hydra](https://hydra.cc/) to configure `ctag`. The configuration can be found in `ctag/conf/config.yaml`, with specific sub-configs in sub-directories of `ctag/conf/`.
